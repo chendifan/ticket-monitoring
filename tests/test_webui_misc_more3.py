@@ -679,6 +679,10 @@ def test_compose_image_is_actually_published_by_a_workflow():
         "推送路径与 compose 不是同源（仓库改名后会各写各的）"
     assert w.index("docker push") > w.index("if: ${{ inputs.push_image }}"), \
         "推送没有挂在开关上——日常跑 CI 会往包仓库写东西"
+    # 单架构推送会让 Apple silicon 主机 pull 直接失败（no matching manifest for
+    # linux/arm64/v8），compose 里写的镜像路径对那台机器就是空头承诺。
+    assert "linux/arm64" in w, \
+        "推送只覆盖 amd64：arm64 主机照 compose 拉取会报 no matching manifest"
     assert "public" in w.lower(), "没有提醒把 package 设为 public"
 
 

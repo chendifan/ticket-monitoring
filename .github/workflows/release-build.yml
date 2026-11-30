@@ -114,6 +114,11 @@ jobs:
           docker rm -f tm-smoke
       - name: 镜像体积
         run: docker images ticket-monitoring:ci --format "{{.Size}}"
+      - name: 注册 QEMU（仅 push_image，arm64 跨架构构建需要）
+        # buildx 默认 driver 要靠 binfmt 才能执行 arm64 层；GitHub runner 上
+        # 不预装，缺失时跨架构构建报 exec format error。
+        if: ${{ inputs.push_image }}
+        run: docker run --rm --privileged tonistiigi/binfmt --install arm64
       - name: 登录 ghcr（仅 push_image）
         if: ${{ inputs.push_image }}
         uses: docker/login-action@v3
@@ -125,14 +130,19 @@ jobs:
         # 直接复用上面已构建并冒烟过的镜像，不再二次构建。
         # ghcr 要求仓库名全小写；标签留 latest + sha-<短哈希> 两枚：
         # latest 给 compose 拉取，sha 给「这个镜像到底是哪次提交」的溯源。
+        # 两枚标签都指向多架构索引（amd64 + arm64）。此前 latest 只有 amd64，
+        # Apple silicon 上 docker compose pull 直接报 no matching manifest for
+        # linux/arm64/v8，只能 --platform linux/amd64 硬拉再走模拟跑。
+        # 索引在 registry 侧拼装（imagetools create），两个架构各自真 push。
         if: ${{ inputs.push_image }}
         run: |
           IMG=$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           SHA=$(git rev-parse --short HEAD)
-          docker tag ticket-monitoring:ci "$IMG:latest"
-          docker tag ticket-monitoring:ci "$IMG:sha-$SHA"
-          docker push "$IMG:latest"
-          docker push "$IMG:sha-$SHA"
-          echo "已推送 $IMG:latest / $IMG:sha-$SHA"
+          docker tag ticket-monitoring:ci "$IMG:amd64"
+          docker push "$IMG:amd64"
+          docker buildx build --platform linux/arm64 -t "$IMG:arm64" --push .
+          docker buildx imagetools create -t "$IMG:latest" "$IMG:amd64" "$IMG:arm64"
+          docker buildx imagetools create -t "$IMG:sha-$SHA" "$IMG:amd64" "$IMG:arm64"
+          echo "已推送 $IMG:latest / $IMG:sha-$SHA（multi-arch：amd64 + arm64）"
           echo "首次推送后请到 GitHub 包设置把该 package 设为 public，"
           echo "否则匿名 docker pull 仍会 denied（issue #8 的原始现象）。"

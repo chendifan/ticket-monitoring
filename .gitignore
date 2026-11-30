@@ -341,3 +341,6 @@ build/
 .uitest.lock
 data/.heartbeat
 logs/watchdog.log
+# 个人 fork 的 compose 覆盖（本地文件：镜像指向自己的 ghcr 命名空间，
+# 不入库，避免上游用户按它去拉包）
+docker-compose.override.yml
