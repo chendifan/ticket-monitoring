@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
   workflow_dispatch:
 
@@ -38,7 +38,7 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: pip install -r requirements.txt pytest pytest-xdist pytest-rerunfailures curl_cffi
-      # tag 竞态守卫：发版 main 与 tag 两步推送，CI 由 main
+      # tag 竞态守卫：发版 master 与 tag 两步推送，CI 由 master
       # push 触发时 checkout 快照可能还没拿到刚推的 tag，git describe
       # 128 曾让版本门禁随机红——测试前显式补拉 tag
       - name: 补拉 tag（版本门禁竞态守卫）

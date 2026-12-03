@@ -31,7 +31,7 @@ python -m core.update --apply      # 解包 → 备份 → 覆盖；失败自动
 
 `--apply` 的行为（写死在代码里，请勿"优化"掉）：
 
-1. 只接受官方发布包（仓库 `dengmeiluan/ticket-monitoring`）；
+1. 只接受官方发布包（仓库 `chendifan/ticket-monitoring`）；
 2. **覆盖前先备份**到 `user_data/update/backup_<时间>/`，备份失败就中止；
 3. 覆盖时**跳过** `user_data/ data/ logs/ debug/ config.yaml`；
 4. 任何异常 → **自动回滚**并把备份路径写进返回值；

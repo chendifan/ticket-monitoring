@@ -14,7 +14,7 @@
 
 ## 报告漏洞
 
-请勿公开 issue 披露可被利用的问题。通过 GitHub [Security Advisories](https://github.com/dengmeiluan/ticket-monitoring/security/advisories/new) 私密报告，或私信仓库所有者。预计 7 天内回应。
+请勿公开 issue 披露可被利用的问题。通过 GitHub [Security Advisories](https://github.com/chendifan/ticket-monitoring/security/advisories/new) 私密报告，或私信仓库所有者。预计 7 天内回应。
 
 
 ## 不可信输入：别人给的压缩包（zip slip / 符号链接穿透）

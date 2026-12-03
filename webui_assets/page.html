@@ -13203,7 +13203,7 @@ input[type="checkbox"],input[type="radio"]{font-size:13px!important}
  <div id="cpabc" class="cp-abc" aria-label="字母导航"></div>
  <div id="cpbody" class="cp-body"></div>
 </div>
-<div class="demoBar" id="demoBar" role="status" style="display:none"><span class="demoTag">DEMO</span>演示模式：数据为本地合成，仅作功能预览 · <a href="https://github.com/dengmeiluan/ticket-monitoring" target="_blank" rel="noopener">下载源码或发行包</a>即可监控真实票价</div>
+<div class="demoBar" id="demoBar" role="status" style="display:none"><span class="demoTag">DEMO</span>演示模式：数据为本地合成，仅作功能预览 · <a href="https://github.com/chendifan/ticket-monitoring" target="_blank" rel="noopener">下载源码或发行包</a>即可监控真实票价</div>
 <div class="verbar" id="verbar" role="alert" style="display:none"><svg class="ic" aria-hidden="true"><use href="#i-rotate"></use></svg> 服务端已升级 <b id="verTxt"></b>，本页面是旧版、功能可能异常 —— <a href="#" onclick="location.reload();return false">点此刷新</a></div>
 <nav id="mainnav"><span id="navMon" class="on" onclick="switchView('mon')"><svg class="ic" aria-hidden="true"><use href="#i-chart"></use></svg>监控<i id="navAuth" style="display:none;color:var(--r-red);font-style:normal;margin-left:2px" title="">●</i></span>
  <span id="navSearch" onclick="switchView('search')"><svg class="ic" aria-hidden="true"><use href="#i-search"></use></svg>检索</span>
@@ -13844,7 +13844,7 @@ input[type="checkbox"],input[type="radio"]{font-size:13px!important}
  <div class="srx-footnote"><b>证据边界</b>
   <span>右侧「原页镜像」是按真实采集行结构重绘的渠道页面（非原站截图、非 iframe）；原站受 X-Frame-Options/登录态限制，请以「打开原页」新窗口为准。镜像值来自同一条 raw 行，缺键一律标未供；补位行标「N.Nh」且不参与“本轮”判断。日历价不是可出手机票，不参与达标与同班比价。
    <a href="#" onclick="switchView('mon');showMonTab('health');return false">渠道健康 →</a>
-   <a href="https://github.com/dengmeiluan/ticket-monitoring" target="_blank" rel="noopener" style="margin-left:8px">开源仓库 ↗</a></span></div>
+   <a href="https://github.com/chendifan/ticket-monitoring" target="_blank" rel="noopener" style="margin-left:8px">开源仓库 ↗</a></span></div>
 </div>
 
  <div id="cfgview" role="main" style="display:none">
@@ -14148,7 +14148,7 @@ function render(){const s=S;
  /* 快捷键教学提为全局页脚：曾只活在概览 pulseLegend——
     无数据/非概览时整个界面零快捷键线索 */
  $('foot').innerHTML=((s.version&&s.version!=='demo')?'<button type="button" class="verchip" id="verChip" onclick="updPopToggle()" aria-expanded="false" aria-controls="updPop" title="版本与更新：检查 / 升级 / 回滚">v'+he(s.version)+'</button> · ':'')
-  +'<a href="https://github.com/dengmeiluan/ticket-monitoring" target="_blank" rel="noopener">GitHub</a> · '
+  +'<a href="https://github.com/chendifan/ticket-monitoring" target="_blank" rel="noopener">GitHub</a> · '
   +(s.demo?'演示模式 · 合成数据':(s.svc?'本地服务 '+he(s.svc):'本地服务'))
   +'<span class="kbdtips"><span class="kbd">1</span>/<span class="kbd">2</span> 视图 <span class="kbd">3-6</span> 分栏 <span class="kbd">/</span> 搜索 <span class="kbd">R</span> 立即扫描</span>';
  $('updated').textContent=s.updated?'更新于 '+s.updated:'';

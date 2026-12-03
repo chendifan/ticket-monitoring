@@ -30,7 +30,7 @@ Rules:
 
 ## 2. Every UI wave (fixed rhythm)
 
-1. **Deep-check GitHub**: `git fetch origin --prune`; read `origin/main`, latest Release name/body/assets, README/EN and screenshots. Record the remote SHA/version and compare with local. Never design against stale visuals.
+1. **Deep-check GitHub**: `git fetch origin --prune`; read `origin/master`, latest Release name/body/assets, README/EN and screenshots. Record the remote SHA/version and compare with local. Never design against stale visuals.
 2. **Concurrent audits**: at least the five fixed areas — configuration cards/settings rails, filter/table workbench, overlays (modals/popovers/savebar/toasts), global text clipping/overflow, buttons/actions/touch. For cross-page work add product semantics, watch/trend, filter consistency, official assets, first-paint state and performance. Each audit must return viewport, selector, rects and file:line; the main agent owns final integration.
 3. **Implement** the P0/P1 findings; do not add new decorative scope. Keep one canonical action per job and one page identity. Shared defects must be fixed at the common component or root cause, not as per-page CSS patches.
 4. **Add a gate for every fixed defect**, at the viewport where it was found (320/390/671/768/1024/1280/1360/1512/1920). A fix without a gate is not done.
@@ -124,7 +124,7 @@ root（维护者）—— 含全部文件内容，标题「机票监控台 · �
 - Release history lives in `docs/CHANGELOG.md` and is tracked; `.gitignore`'s root-only `/RELEASE-*.md` rule must never swallow it.
 - Public history is a single initialization commit. Working commits and fixups are temporary and must be converged before publication; never expose the development train as the public story.
 - One GitHub Release, one Pages deployment, one asset set. Do not upload intermediate builds or re-bake identical screenshots just to create a new commit.
-- A history rewrite must be explicit: freeze writers, create a backup branch outside the public line, verify pre/post tree equality, then re-point `main` and `v1.0` with expected-state protection and rebuild assets from the new SHA.
+- A history rewrite must be explicit: freeze writers, create a backup branch outside the public line, verify pre/post tree equality, then re-point `master` and `v1.0` with expected-state protection and rebuild assets from the new SHA.
 
 ## 6. 预检与并发写陷阱（2026-11-01 实测）
 
@@ -220,8 +220,8 @@ Release 页）互相矛盾，**而 CI 全绿**。原因是 CI 只跑测试，不
 
 | 防线 | 什么时候响 | 覆盖 |
 |---|---|---|
-| `.githooks/pre-push` | 推 `main` 前 | 本地拦：形态不符（见 §3.1）直接拒绝，**没有绕过开关** |
-| `.github/workflows/guard.yml` | 每次 push 到 main | 远端拦：提交数 ≠ 1 → 该次 CI 红，并打印收敛命令 |
+| `.githooks/pre-push` | 推 `master` 前 | 本地拦：形态不符（见 §3.1）直接拒绝，**没有绕过开关** |
+| `.github/workflows/guard.yml` | 每次 push 到 master | 远端拦：提交数 ≠ 1 → 该次 CI 红，并打印收敛命令 |
 | `.github/workflows/drift.yml` | 每日 09:20（北京时间） | 全量体检（含 Release/部署/镜像/资产），有漂移就开/更新 issue，消除后自动关 |
 
 启用本地钩子（每台机器一次性）：
@@ -246,7 +246,7 @@ python tools/release_guard.py --hint     # 漂移时打印收敛步骤
 ```bash
 python tools/converge_history.py --dry-run    # 先看会压成什么、提交信息长什么样
 python tools/converge_history.py --yes        # 真做：reset --soft <root> + commit --amend
-git push --force origin main                 # 公开历史替换
+git push --force origin master                 # 公开历史替换
 ```
 
 工具会**校验树哈希前后一致**（用错了基、树被悄悄改动，都会当场报错并给出回退命令）。
@@ -269,10 +269,10 @@ python tools/release_assets.py all
 `Expect: 100-continue` 会让 POST 拿到空响应或 400。这三件都在 `tools/release_assets.py`
 里处理掉了，别再手搓。
 
-### 7.4 什么时候允许往 main 加提交
+### 7.4 什么时候允许往 master 加提交
 
 - **写代码时随便加**：本地怎么叠都行，PR 分支本来就该有多笔；
-- **推 main 前必须收敛**：钩子 + CI 双拦，这是 §3.1 的执行方式（收敛只压维护者自己的提交，外部贡献提交保留作者）；
+- **推 master 前必须收敛**：钩子 + CI 双拦，这是 §3.1 的执行方式（收敛只压维护者自己的提交，外部贡献提交保留作者）；
 - **没有"紧急绕过"**（2026-11-16 收紧）：留一个 `ALLOW_MULTI_COMMIT` 之类的开关，
   等于规则可以被一行环境变量取消。真有紧急修复，就当场
   `python tools/converge_history.py --yes` 收敛再推——它只压历史、不动文件树，

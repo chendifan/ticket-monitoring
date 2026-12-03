@@ -202,7 +202,7 @@ def main(argv=None):
         "{{UI_COUNT}}": uc,
         "{{UI_TOTAL}}": ut,
         "{{SCREENSHOT_BASE}}": ("https://raw.githubusercontent.com/"
-                                "dengmeiluan/ticket-monitoring/main"),
+                                "chendifan/ticket-monitoring/master"),
         "{{RELEASE_NOTES_PATH}}": notes_path,
         "{{RELEASE_NOTES}}": notes,
         "{{ASSET_TABLE}}": table,

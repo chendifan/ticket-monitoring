@@ -14,7 +14,7 @@
    定义是：**文件换好 + 一次重启**，而不是假装能不断电升级）。
 
 安全边界（写死在代码里，别为了"更自动"删掉）：
-* 只从 `dengmeiluan/ticket-monitoring` 官方 release 下载；
+* 只从 `chendifan/ticket-monitoring` 官方 release 下载；
 * 覆盖前必须备份，且备份失败就中止；
 * 不删用户数据目录（user_data/data/logs/config.yaml 一律跳过）。
 """
@@ -31,7 +31,7 @@ import time
 import urllib.request
 import zipfile
 
-REPO = "dengmeiluan/ticket-monitoring"
+REPO = "chendifan/ticket-monitoring"
 API_LATEST = "https://api.github.com/repos/%s/releases/latest" % REPO
 #: 列表接口（含 pre-release）——`/releases/latest` 会跳过 pre-release，
 #: 真机实测：它返回 v1.0，而实际最新是 pre-release 的 v1.6.0。

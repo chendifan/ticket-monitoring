@@ -22,7 +22,7 @@ import urllib.request
 from datetime import date, timedelta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO = "dengmeiluan/ticket-monitoring"
+REPO = "chendifan/ticket-monitoring"
 API = "https://api.github.com/repos/" + REPO
 REL_NAME = "机票监控台 · 初版（滚动更新）"
 
@@ -184,9 +184,9 @@ def main():
     ck("CN no hard-coded version badge", "img.shields.io/badge/version-" not in readme)
     ck("EN no hard-coded version badge", "img.shields.io/badge/version-" not in readme_en)
     ck("CN release badge follows release name",
-       "github/v/release/dengmeiluan/ticket-monitoring?display_name=release" in readme)
+       "github/v/release/chendifan/ticket-monitoring?display_name=release" in readme)
     ck("EN release badge follows release name",
-       "github/v/release/dengmeiluan/ticket-monitoring?display_name=release" in readme_en)
+       "github/v/release/chendifan/ticket-monitoring?display_name=release" in readme_en)
     ck("CN no internal round jargon", not re.search(r"\br3\d{2}[a-z]?\b", readme))
     ck("EN no internal round jargon", not re.search(r"\br3\d{2}[a-z]?\b", readme_en))
     ck("CN no stale extra positioning line",
@@ -410,10 +410,10 @@ def main():
 
     ck("release source SHA matches HEAD", head[:7] in body, head[:7])
     try:
-        remote = git("rev-parse", "origin/main")
-        ck("origin/main == HEAD", remote == head, "origin=%s" % remote[:7])
+        remote = git("rev-parse", "origin/master")
+        ck("origin/master == HEAD", remote == head, "origin=%s" % remote[:7])
     except Exception as e:
-        ck("origin/main readable", False, repr(e))
+        ck("origin/master readable", False, repr(e))
 
     # Tag target must carry the shipped version: the Release page's
     # "Source code" link resolves through the tag, not through HEAD.
@@ -434,7 +434,7 @@ def main():
     except Exception as e:
         ck("tag target readable", False, repr(e))
     ck("release target == HEAD",
-       (rel.get("target_commitish") or "") in (head, "main"),
+       (rel.get("target_commitish") or "") in (head, "master"),
        str(rel.get("target_commitish")))
 
     # CI must be green on the exact source SHA before publishing.

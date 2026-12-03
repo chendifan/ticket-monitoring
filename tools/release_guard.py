@@ -253,8 +253,8 @@ HINT = """
 收敛步骤（漂移时按这个顺序做，全部通过后再谈发版）：
 
   1) python tools/converge_history.py            # 多提交 → 单一 root commit（保留树）
-  2) git push --force origin main                # 推公开历史
-  3) 等 CI 绿：gh run list --branch main -L 1
+  2) git push --force origin master                # 推公开历史
+  3) 等 CI 绿：gh run list --branch master -L 1
   4) 触发构建：release-build（push_image=true）
   5) 下载四平台资产 → 校验 → 上传替换 → 更新正文（tools/release_fill_body.py）
   6) git tag -f v1.0 HEAD && git push origin refs/tags/v1.0 --force
@@ -292,7 +292,7 @@ def main(argv=None):
         row("history shape", ok, detail)
         return 0 if ok else 1
 
-    print("版本 %s · HEAD %s · 分支 main" % (version(), sh("git", "rev-parse", "--short", "HEAD")),
+    print("版本 %s · HEAD %s · 分支 master" % (version(), sh("git", "rev-parse", "--short", "HEAD")),
           flush=True)
     check_history()
     check_clean()

@@ -216,7 +216,7 @@ def test_history_shape_negative_controls():
 
 
 def test_contributors_list_matches_pr_authors():
-    """docs/CONTRIBUTORS.md 记的每个人，main 上都要有以他作者身份的提交。
+    """docs/CONTRIBUTORS.md 记的每个人，master 上都要有以他作者身份的提交。
 
     浅克隆（CI 的 test 分片是 fetch-depth: 1）看不到历史里的他作者，本用例跳过；
     这条不变量由 `.github/workflows/guard.yml`（fetch-depth: 0）里的

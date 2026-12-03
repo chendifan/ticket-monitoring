@@ -8,11 +8,11 @@
 > 国内航线与国际航线（五洲目的地）同一套采集-判定-推送链路。
 > 数据留在本机，配置全在网页，开源免费。
 
-[![在线演示](https://img.shields.io/badge/🎪_在线演示-点开即玩-brightgreen)](https://dengmeiluan.github.io/ticket-monitoring/site/)
-[![Release](https://img.shields.io/github/v/release/dengmeiluan/ticket-monitoring?display_name=release)](https://github.com/dengmeiluan/ticket-monitoring/releases)
-[![CI](https://github.com/dengmeiluan/ticket-monitoring/actions/workflows/ci.yml/badge.svg)](https://github.com/dengmeiluan/ticket-monitoring/actions/workflows/ci.yml)
+[![在线演示](https://img.shields.io/badge/🎪_在线演示-点开即玩-brightgreen)](https://chendifan.github.io/ticket-monitoring/site/)
+[![Release](https://img.shields.io/github/v/release/chendifan/ticket-monitoring?display_name=release)](https://github.com/chendifan/ticket-monitoring/releases)
+[![CI](https://github.com/chendifan/ticket-monitoring/actions/workflows/ci.yml/badge.svg)](https://github.com/chendifan/ticket-monitoring/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org)
-[![Platform](https://img.shields.io/badge/Platform-Windows_%7C_Linux_%7C_macOS-0078D6)](https://github.com/dengmeiluan/ticket-monitoring/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows_%7C_Linux_%7C_macOS-0078D6)](https://github.com/chendifan/ticket-monitoring/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
 ## 🚀 快速开始
@@ -32,7 +32,7 @@
 ### Windows（源码，PowerShell）
 
 ```powershell
-git clone https://github.com/dengmeiluan/ticket-monitoring.git
+git clone https://github.com/chendifan/ticket-monitoring.git
 cd ticket-monitoring
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 .\.venv\Scripts\Activate.ps1
@@ -46,7 +46,7 @@ python main.py          # 前台；后台：.\start.ps1（停止：.\stop.ps1）
 ### macOS / Linux（源码）
 
 ```bash
-git clone https://github.com/dengmeiluan/ticket-monitoring.git
+git clone https://github.com/chendifan/ticket-monitoring.git
 cd ticket-monitoring
 bash setup.sh
 source .venv/bin/activate
@@ -68,7 +68,7 @@ python -m core.setup_check       # 已激活 .venv；Windows/macOS/Linux 同一�
 
 跑起来后想知道现在最该做什么：`python -m core.advise`（只读诊断）；App 登录态与设备实况对账：`python -m core.app_check --fix`。
 
-**[🎪 点开即玩的在线演示](https://dengmeiluan.github.io/ticket-monitoring/site/)** · [English README](README_EN.md) · [下载发行包（Windows / Linux / macOS）](https://github.com/dengmeiluan/ticket-monitoring/releases)
+**[🎪 点开即玩的在线演示](https://chendifan.github.io/ticket-monitoring/site/)** · [English README](README_EN.md) · [下载发行包（Windows / Linux / macOS）](https://github.com/chendifan/ticket-monitoring/releases)
 
 > 窄屏提示：下方推送样例是等宽代码块，手机端可在块内左右滑动查看完整行。
 
@@ -323,7 +323,7 @@ python -m core.setup_check       # 已激活 .venv；Windows/macOS/Linux 同一�
 
 ### 发行包（免 Python）
 
-到 [Releases](https://github.com/dengmeiluan/ticket-monitoring/releases) 下载对应平台包（当前约 127–250 MB）：
+到 [Releases](https://github.com/chendifan/ticket-monitoring/releases) 下载对应平台包（当前约 127–250 MB）：
 
 | 系统 | 下载 | 运行 |
 | --- | --- | --- |
@@ -415,7 +415,7 @@ docker compose up -d                 # 没有镜像则本地构建（build: .）
 
 浏览器打开 `http://NAS_IP:8765` 即用。配置、价格库（`data/`）、浏览器会话档案（`user_data/`）、日志全部落本地卷，容器升级/重建不丢数据；镜像内置 chromium 与中文字体（约 1.5GB，首启免下载内核）。Windows 右下角弹窗通道在容器内自动停用，钉钉/邮件推送不受影响。无 Docker 的 NAS 也可下载 `…-linux-x64.zip` 直接跑。
 
-镜像由 `release-build` 工作流的 `push_image` 开关在发行轮推送 `ghcr.io/dengmeiluan/ticket-monitoring:latest`（另有 `sha-<短哈希>` 供溯源），已设为**公开**，可直接匿名拉取；日常手动跑工作流只构建冒烟、不推送。判断拉取失败的原因时注意：GitHub 对「镜像不存在」和「无权限」返回同一张 denied 回执，先分清是没跑过推送（标签不存在）还是 package 又变回 private。镜像目前只出 `linux/amd64`；ARM（树莓派等）请用 `…-linux-x64.zip` 或本地 `build: .`。
+镜像由 `release-build` 工作流的 `push_image` 开关在发行轮推送 `ghcr.io/chendifan/ticket-monitoring:latest`（另有 `sha-<短哈希>` 供溯源），已设为**公开**，可直接匿名拉取；日常手动跑工作流只构建冒烟、不推送。判断拉取失败的原因时注意：GitHub 对「镜像不存在」和「无权限」返回同一张 denied 回执，先分清是没跑过推送（标签不存在）还是 package 又变回 private。镜像目前只出 `linux/amd64`；ARM（树莓派等）请用 `…-linux-x64.zip` 或本地 `build: .`。
 
 ## 升级（不用卸载重装）
 

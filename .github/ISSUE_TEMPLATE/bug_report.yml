@@ -4,7 +4,7 @@ labels: ["bug"]
 body:
   - type: markdown
     attributes:
-      value: 感谢反馈！请先搜索现有 issue 避免重复；涉及安全问题请勿在此公开，走 [SECURITY.md](../blob/main/SECURITY.md) 的私密通道。
+      value: 感谢反馈！请先搜索现有 issue 避免重复；涉及安全问题请勿在此公开，走 [SECURITY.md](../blob/master/SECURITY.md) 的私密通道。
   - type: dropdown
     id: env
     attributes:

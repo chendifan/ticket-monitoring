@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""把 `main` 上的多笔提交收敛成**单一 root commit**（保留最终文件树，一字不改）。
+"""把 `master` 上的多笔提交收敛成**单一 root commit**（保留最终文件树，一字不改）。
 
-发版规范要求对外历史是这个形状（Release 页会标「1 commit to main since this
-release」，贡献者也会按它理解仓库状态）。但日常开发难免在 main 上叠几笔提交，
+发版规范要求对外历史是这个形状（Release 页会标「1 commit to master since this
+release」，贡献者也会按它理解仓库状态）。但日常开发难免在 master 上叠几笔提交，
 于是每次发版前都要做同一套动作——手工做太容易出错（`reset --soft` 用错基、
 树被悄悄改了、忘了改标题里的版本号）。
 
@@ -17,7 +17,7 @@ release」，贡献者也会按它理解仓库状态）。但日常开发难免�
 
 做完之后：
 
-    git push --force origin main
+    git push --force origin master
 """
 from __future__ import annotations
 
@@ -135,7 +135,7 @@ def main(argv=None):
         return 3
     print("树哈希未变、提交数 = 1 ✓")
     print("\n接下来（发版清单）：")
-    print("  1) git push --force origin main")
+    print("  1) git push --force origin master")
     print("  2) 等 CI 绿 → 触发 release-build（push_image=true）")
     print("  3) 下载/校验/上传四平台资产 → tools/release_fill_body.py 更新正文")
     print("  4) git tag -f v1.0 HEAD && git push origin refs/tags/v1.0 --force")

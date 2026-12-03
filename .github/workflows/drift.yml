@@ -51,7 +51,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TITLE="发版漂移自检：main 与 Release/部署不一致"
+          TITLE="发版漂移自检：master 与 Release/部署不一致"
           existing=$(gh issue list --state open --search "$TITLE in:title" --json number --jq '.[0].number' || true)
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body-file /tmp/drift.md
@@ -65,7 +65,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TITLE="发版漂移自检：main 与 Release/部署不一致"
+          TITLE="发版漂移自检：master 与 Release/部署不一致"
           existing=$(gh issue list --state open --search "$TITLE in:title" --json number --jq '.[0].number' || true)
           if [ -n "$existing" ]; then
             gh issue close "$existing" --comment "漂移已消除（本地+远端全部对齐），自动关闭。"

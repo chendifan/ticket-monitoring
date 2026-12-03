@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""核对「记录在案的贡献者，在 main 上是否真有以他作者身份落库的提交」。
+"""核对「记录在案的贡献者，在 master 上是否真有以他作者身份落库的提交」。
 
 为什么需要它（2026-11-18 实测）：GitHub 的 **Contributors 只统计 commit 的 `author`**，
 `Co-authored-by:` 不进那个列表。我们据此把历史形态改成了
@@ -77,7 +77,7 @@ def main(argv=None):
             missing.append(login)
 
     if missing:
-        print("\n这些贡献者被记了名，但 main 上没有他们的作者提交"
+        print("\n这些贡献者被记了名，但 master 上没有他们的作者提交"
               "（GitHub Contributors 不会显示他们）：%s" % ", ".join(missing))
         return 1
     if not a.quiet:

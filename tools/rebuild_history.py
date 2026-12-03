@@ -10,7 +10,7 @@ GitHub 的贡献统计**不把 empty 提交算作贡献**——
 
 用法：
     python tools/rebuild_history.py            # 演练
-    python tools/rebuild_history.py --yes      # 执行（会重写 main 的历史）
+    python tools/rebuild_history.py --yes      # 执行（会重写 master 的历史）
 """
 from __future__ import annotations
 

@@ -5,7 +5,7 @@
 ## 环境准备
 
 ```bash
-git clone https://github.com/dengmeiluan/ticket-monitoring.git
+git clone https://github.com/chendifan/ticket-monitoring.git
 cd ticket-monitoring
 pip install -r requirements.txt
 playwright install chromium

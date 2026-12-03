@@ -449,7 +449,7 @@ build_and_push（日报）与 _digest_payload（达标聚合）结构无共享�
 价带测试硬编码 fetched_at=某个固定时刻 + hours=48 窗按系统时间算——固定时刻一过样本滑出窗口，测试「上午绿下午红」（非代码回归）。**凡带相对时间窗（N 小时/天）的测试，样本时间一律 datetime.now()-Δ 动态生成**，离窗界留足余量（≥1h）。
 
 ### 2. 「tag 先行」的执行细节：refspec 歧义会让 main 先到
-本地误建与 tag 同名的分支后， 报 src refspec matches more than one 而失败，同一条命令链里的 main 推送却成功——CI 立即在 tag 缺失下跑版本门禁（git describe failed）必红。**push tag 与 push main 分两条命令先后执行，tag push 失败必须中止后续**；红了 rerun 即绿（同款先例）。
+本地误建与 tag 同名的分支后， 报 src refspec matches more than one 而失败，同一条命令链里的 main 推送却成功——CI 立即在 tag 缺失下跑版本门禁（git describe failed）必红。**push tag 与 push master 分两条命令先后执行，tag push 失败必须中止后续**；红了 rerun 即绿（同款先例）。
 
 ### 3. 打包环境无 zip 命令：python zipfile 兜底
 Git Bash 环境无 zip/unzip CLI 时发行包用  + zipfile.ZIP_DEFLATED 打包（arcname 用 relpath 去 dist 前缀），抽验用  解压后实跑 exe --version。脚本里  + 管道 tail 会掩盖非零退出码（管道返回 tail 的 0）——**发版脚本检查关键中间产物存在性，勿只看管道退出码**。
@@ -458,7 +458,7 @@ Git Bash 环境无 zip/unzip CLI 时发行包用  + zipfile.ZIP_DEFLATED 打包�
 并行会话持续写盘时 Edit 必报 modified-since-read——以树为准勿信叙事：每次写前重读目标文件、git diff --stat 盘对方增量、pytest/uitest 全量复跑当唯一真相、发版动作前 ls-remote 查远端防撞车。已落盘的调研产出（_scratch/audit_*/push_*/observe_*）直接收编勿重派。
 
 ### 5. 发版竞速撞上后到修复：资产级接力替换，别让资产落后于指针
-两会话同跑一轮各自发版，先到者完成提交/Release/资产上传/重启生产后，后到者手中还有先到者提交时刻之后的程序修复——此时 force 挪 main 与 tag 是恒态纪律内的标准动作（单提交 amend 语义不变，先到者的终验按「树内容对=事实」照样通过），**但先到者已上传的资产是从旧树打包的，资产落后于指针**：必须重打包替换同名资产（删旧传新），zip 抽 exe 实跑验版本同源；仅文档级增量可援引「程序面同源资产不重打」先例，程序面改动一律重打。撞车防护靠时序：force 推送两分钟内完成，打包慢工与对方的收尾动作（deployments 清零/观测）天然错峰；pidfile 与 LISTENING 不一致=对方重启在前而本侧 start 撞端口静默退场（LESSONS 十五§1），按 netstat 实际监听者修 pidfile 后再重启一次。**「资产字节数与上一版完全相同」是未重打的强信号**：Release 文案与资产是两个独立对象，文案更新不蕴含资产重打——终验位把「本版资产字节数 vs 上一版」列入对照单，全同即拦下（真巧合的重打同字节数概率可忽略，抽 exe 内嵌版本实跑是第二证）。
+两会话同跑一轮各自发版，先到者完成提交/Release/资产上传/重启生产后，后到者手中还有先到者提交时刻之后的程序修复——此时 force 挪 master 与 tag 是恒态纪律内的标准动作（单提交 amend 语义不变，先到者的终验按「树内容对=事实」照样通过），**但先到者已上传的资产是从旧树打包的，资产落后于指针**：必须重打包替换同名资产（删旧传新），zip 抽 exe 实跑验版本同源；仅文档级增量可援引「程序面同源资产不重打」先例，程序面改动一律重打。撞车防护靠时序：force 推送两分钟内完成，打包慢工与对方的收尾动作（deployments 清零/观测）天然错峰；pidfile 与 LISTENING 不一致=对方重启在前而本侧 start 撞端口静默退场（LESSONS 十五§1），按 netstat 实际监听者修 pidfile 后再重启一次。**「资产字节数与上一版完全相同」是未重打的强信号**：Release 文案与资产是两个独立对象，文案更新不蕴含资产重打——终验位把「本版资产字节数 vs 上一版」列入对照单，全同即拦下（真巧合的重打同字节数概率可忽略，抽 exe 内嵌版本实跑是第二证）。
 
 ### 6. 行为钉插入自检流水线的位置本身就是前置状态变量：新钉段放流程末尾
 往大而全的 UI 自检脚本里加新钉段，插在「自己觉得语义相关」的段落（如监控概览段后面）会**污染后续全部测试段的前置状态**：钉内做的搜索过滤、面板切换、临时节点注入，让下游段落拿到的页面不再是它们撰写时假定的初始态——症状是「加了钉之后一堆八竿子打不着的既有钉齐红 + 某处 click 超时中断」，而新钉自身全绿。**行为钉段的插入位置是状态变量：一律放流程最末（全部既有断言跑完、统计落盘之前）**，段内自带的复位只防段内相互污染，防不了对下游的污染。
@@ -516,7 +516,7 @@ Release API 的资产操作端点是 `/repos/{o}/{r}/releases/assets/{asset_id}`
 全量门禁（pytest/uitest）在后台跑的几分钟里继续改码，绿结果对的是**开跑时刻的树**——对收尾时的树无效，而这种绿极具说服力（命令真跑过、真全绿）。**终验位的全量门禁必须对最终树重跑：门禁启动前 `git status` 清零、门禁完成到发版动作之间不再写盘**；共享工作树的并行会话期同理升级，任何一方跑门禁前先对账在途增量。姊妹案（绿掩护下的钉自身污染）：某全绿轮里，UI 自检钉把模块级全局态改脏、顺序靠后的既有用例连片假红——**钉面自带的状态变更一律配快照还原三件套（进钉前存快照、钉尾还原、夹具兜底复位）**，「后续用例恰好耐受」不是绿的理由。
 
 ### 23. API 推送的 blob 语义：先传后引、树内字节口径、孤儿提交双身
-API 通道推送（git push 大载荷出口劣化的替代路径）的三处对象语义坑，每处都产出「远端 422/内容不对」且红因远离动作点：① **tree API 引用的 blob 必须已存在于远端对象库**——本地 `git hash-object` 只算 sha 不建对象，直接造 tree 对远端缺席 sha 返回 422，必须先逐个 `POST /git/blobs`；② **blob 内容的字节口径取提交树不取工作区**——工作区文件是 CRLF 视图，`hash-object` 裸算的 sha 与提交树内（clean 转换后）的 sha 不同（HTML 大文件实锤两 sha 并存），内容一律用 `git cat-file blob HEAD:<path>` 读取、sha 用 `git rev-parse HEAD:<path>` 对表，树收敛断言（API tree sha == 本地 `git log -1 --format=%T`）是唯一终验；③ **API 孤儿 commit 与本地 commit 是「同树双身」**——tree 相同、commit 对象不同（时间戳独立），sha 必然不同：tag 重指、后续 API 操作一律取**远端 main 的 sha**，拿本地 `git log -1` 的 sha 去 PATCH 远端 ref 得「Object does not exist」。配套：push 凭证通道走无头环境时 `git credential fill` 可在 helper 包装层无限挂起（弹交互不可见）——用 CredRead P/Invoke 直读 Windows 通用凭证区（modern PasswordVault 查不到 LegacyGeneric 条目；PowerShell `WriteAllText` 落盘默认 UTF-16，读回剥空字节）。
+API 通道推送（git push 大载荷出口劣化的替代路径）的三处对象语义坑，每处都产出「远端 422/内容不对」且红因远离动作点：① **tree API 引用的 blob 必须已存在于远端对象库**——本地 `git hash-object` 只算 sha 不建对象，直接造 tree 对远端缺席 sha 返回 422，必须先逐个 `POST /git/blobs`；② **blob 内容的字节口径取提交树不取工作区**——工作区文件是 CRLF 视图，`hash-object` 裸算的 sha 与提交树内（clean 转换后）的 sha 不同（HTML 大文件实锤两 sha 并存），内容一律用 `git cat-file blob HEAD:<path>` 读取、sha 用 `git rev-parse HEAD:<path>` 对表，树收敛断言（API tree sha == 本地 `git log -1 --format=%T`）是唯一终验；③ **API 孤儿 commit 与本地 commit 是「同树双身」**——tree 相同、commit 对象不同（时间戳独立），sha 必然不同：tag 重指、后续 API 操作一律取**远端 master 的 sha**，拿本地 `git log -1` 的 sha 去 PATCH 远端 ref 得「Object does not exist」。配套：push 凭证通道走无头环境时 `git credential fill` 可在 helper 包装层无限挂起（弹交互不可见）——用 CredRead P/Invoke 直读 Windows 通用凭证区（modern PasswordVault 查不到 LegacyGeneric 条目；PowerShell `WriteAllText` 落盘默认 UTF-16，读回剥空字节）。
 
 ### 24. 回放语料是活文件时，回放钉禁锚瞬时计数
 「冻结 dump 过现行解析器回放」的落地验证钉，其语料文件若同时被生产实例按轮覆盖写（debug 落盘通道常态），回放结果随窗内航班浮动——单跑绿、全量红，红因是「语料在生产跑」而非代码回归，硬编码计数（行数/命中数）当场过期。**回放钉锁相对语义：全勤级字段==总行数、互斥键行集为空、计数下限（不退化）、值域封闭集——不锚任何会随生产写漂移的瞬时值**；「回放全等」的 green 级验证动作在落地当天用当日实跑数字人工核对一次即可，固化进钉的是结构关系。

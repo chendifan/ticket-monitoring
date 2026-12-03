@@ -15,7 +15,7 @@ import sys
 import requests
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO = "dengmeiluan/ticket-monitoring"
+REPO = "chendifan/ticket-monitoring"
 API = "https://api.github.com/repos/" + REPO
 
 

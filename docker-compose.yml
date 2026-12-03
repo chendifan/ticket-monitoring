@@ -28,7 +28,7 @@
 # 整目录挂载/拷贝进来，容器内直接复用已有会话。
 services:
   ticket-monitoring:
-    image: ghcr.io/dengmeiluan/ticket-monitoring:latest
+    image: ghcr.io/chendifan/ticket-monitoring:latest
     build: .
     container_name: ticket-monitoring
     ports:

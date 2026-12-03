@@ -669,7 +669,7 @@ def test_compose_image_is_actually_published_by_a_workflow():
     """
     y = _read("docker-compose.yml")
     assert "build: ." in y, "没有本地构建兜底（无镜像/CI 失败时起不来）"
-    assert "image: ghcr.io/dengmeiluan/ticket-monitoring:latest" in y, \
+    assert "image: ghcr.io/chendifan/ticket-monitoring:latest" in y, \
         "compose 没有指向工作流实际推送的镜像路径"
     w = _read(".github/workflows/release-build.yml")
     assert "push_image" in w, "工作流没有推送开关（issue #8 的诉求）"

@@ -10,14 +10,14 @@
 > through the same collection → judging → push pipeline.
 > Your data stays on your machine. Everything is configured in the browser. Free & open source.
 
-[![Live Demo](https://img.shields.io/badge/🎪_Live_Demo-click_to_play-brightgreen)](https://dengmeiluan.github.io/ticket-monitoring/site/)
-[![Release](https://img.shields.io/github/v/release/dengmeiluan/ticket-monitoring?display_name=release)](https://github.com/dengmeiluan/ticket-monitoring/releases)
-[![CI](https://github.com/dengmeiluan/ticket-monitoring/actions/workflows/ci.yml/badge.svg)](https://github.com/dengmeiluan/ticket-monitoring/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/🎪_Live_Demo-click_to_play-brightgreen)](https://chendifan.github.io/ticket-monitoring/site/)
+[![Release](https://img.shields.io/github/v/release/chendifan/ticket-monitoring?display_name=release)](https://github.com/chendifan/ticket-monitoring/releases)
+[![CI](https://github.com/chendifan/ticket-monitoring/actions/workflows/ci.yml/badge.svg)](https://github.com/chendifan/ticket-monitoring/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org)
-[![Platform](https://img.shields.io/badge/Platform-Windows_%7C_Linux_%7C_macOS-0078D6)](https://github.com/dengmeiluan/ticket-monitoring/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows_%7C_Linux_%7C_macOS-0078D6)](https://github.com/chendifan/ticket-monitoring/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-**[🎪 Live demo (zero install)](https://dengmeiluan.github.io/ticket-monitoring/site/)** · [中文文档](README.md) · [Releases (all platforms)](https://github.com/dengmeiluan/ticket-monitoring/releases)
+**[🎪 Live demo (zero install)](https://chendifan.github.io/ticket-monitoring/site/)** · [中文文档](README.md) · [Releases (all platforms)](https://github.com/chendifan/ticket-monitoring/releases)
 
 ## 🚀 Quick start
 
@@ -36,7 +36,7 @@ Supported OS: Windows 10/11 x64, macOS 12+ (Intel / Apple silicon), mainstream x
 ### Windows (source, PowerShell)
 
 ```powershell
-git clone https://github.com/dengmeiluan/ticket-monitoring.git
+git clone https://github.com/chendifan/ticket-monitoring.git
 cd ticket-monitoring
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 .\.venv\Scripts\Activate.ps1
@@ -50,7 +50,7 @@ python main.py          # foreground; background: .\start.ps1 (stop: .\stop.ps1)
 ### macOS / Linux (source)
 
 ```bash
-git clone https://github.com/dengmeiluan/ticket-monitoring.git
+git clone https://github.com/chendifan/ticket-monitoring.git
 cd ticket-monitoring
 bash setup.sh
 source .venv/bin/activate
@@ -268,7 +268,7 @@ The capability map follows **collect → push → visualize → configure**. Eac
 
 ### Prebuilt (no Python)
 
-Download from [Releases](https://github.com/dengmeiluan/ticket-monitoring/releases) (currently about 127–250 MB):
+Download from [Releases](https://github.com/chendifan/ticket-monitoring/releases) (currently about 127–250 MB):
 
 | OS | File | Run |
 | --- | --- | --- |
@@ -360,7 +360,7 @@ docker compose up -d                 # otherwise builds locally via `build: .`
 
 Open `http://NAS_IP:8765`. Config, the price database (`data/`), browser sessions (`user_data/`) and logs all live in local volumes — upgrades and rebuilds keep your data. The image ships chromium and CJK fonts (~1.5 GB, no first-run browser download). The Windows toast channel auto-disables inside containers; DingTalk/email pushes are unaffected. On a NAS without Docker, grab `…-linux-x64.zip` and run it directly.
 
-Images are published to `ghcr.io/dengmeiluan/ticket-monitoring:latest` (plus `sha-<short>` for traceability) by the `release-build` workflow when run with `push_image` enabled, and the package is **public** — anonymous pulls work. Routine workflow runs only build and smoke-test. When a pull fails, remember GitHub returns the same `denied` receipt for "not found" and "no permission": check whether the tag was ever pushed before assuming a permissions problem. Only `linux/amd64` is published; on ARM use the `…-linux-x64.zip` release or build locally.
+Images are published to `ghcr.io/chendifan/ticket-monitoring:latest` (plus `sha-<short>` for traceability) by the `release-build` workflow when run with `push_image` enabled, and the package is **public** — anonymous pulls work. Routine workflow runs only build and smoke-test. When a pull fails, remember GitHub returns the same `denied` receipt for "not found" and "no permission": check whether the tag was ever pushed before assuming a permissions problem. Only `linux/amd64` is published; on ARM use the `…-linux-x64.zip` release or build locally.
 
 Headless only: there is no display server inside the container, so the headed login window cannot open. Log in on a desktop machine, then mount/copy `user_data/` into the container.
 

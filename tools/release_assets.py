@@ -38,7 +38,7 @@ import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO = "dengmeiluan/ticket-monitoring"
+REPO = "chendifan/ticket-monitoring"
 DIST = os.path.join(ROOT, "dist_package")
 ASSETS = ["ticket-monitoring-win64.zip",
           "ticket-monitoring-linux-x64.zip",

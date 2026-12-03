@@ -1,11 +1,11 @@
 name: 发版形态守卫
 
-# 只做一件事：main 的**公开历史形态**必须是单一 root commit。
+# 只做一件事：master 的**公开历史形态**必须是单一 root commit。
 #
 # 为什么单独成 workflow 而不塞进 ci.yml：
 # 1) ci.yml 被优化成 3 分钟的两条泳道（分片测试 + UI 自检），形态检查只需要 10 秒，
 #    混进去反而拖慢它；
-# 2) 这条检查**只对 main 有意义**——PR 分支本来就应该有多笔提交，塞进 ci.yml 会让
+# 2) 这条检查**只对 master 有意义**——PR 分支本来就应该有多笔提交，塞进 ci.yml 会让
 #    每个 PR 无脑变红。
 #
 # 2026-11-16 的实况是：main 上叠了 6 笔、Pages 部署 7 条、Release 停在旧 SHA，
@@ -13,7 +13,7 @@ name: 发版形态守卫
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   workflow_dispatch:
 
 concurrency:

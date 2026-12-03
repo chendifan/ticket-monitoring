@@ -27,8 +27,8 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO = "dengmeiluan/ticket-monitoring"
-MAINTAINER = "dengmeiluan"
+REPO = "chendifan/ticket-monitoring"
+MAINTAINER = "chendifan"
 BOTS = {"github-actions", "dependabot", "renovate"}
 DOC = os.path.join(ROOT, "docs", "CONTRIBUTORS.md")
 TABLE_HEAD = "| 贡献者 | 署名方式 | PR |"
@@ -77,12 +77,12 @@ def pull_authors(tok):
 
 
 def committed_logins(tok):
-    """main 上以某人作者身份落库的账号（commits API 的 author.login）。"""
+    """master 上以某人作者身份落库的账号（commits API 的 author.login）。"""
     r = subprocess.run(
         ["curl.exe" if os.name == "nt" else "curl", "-sS", "--http1.1",
          "-H", "Expect:", "-H", "Authorization: Bearer " + tok,
          "-H", "Accept: application/vnd.github+json",
-         "https://api.github.com/repos/%s/commits?sha=main&per_page=100" % REPO],
+         "https://api.github.com/repos/%s/commits?sha=master&per_page=100" % REPO],
         capture_output=True, text=True, encoding="utf-8", errors="replace")
     try:
         items = json.loads(r.stdout or "[]")
