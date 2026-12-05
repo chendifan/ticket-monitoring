@@ -1,0 +1,36 @@
+# 本机跑法（macOS，Docker Desktop）：
+#   cp config.example.yaml config.yaml   # 首次：配置要先建出来再 up——
+#                                        bind 挂载遇到不存在的源路径会在宿主落一个同名目录，
+#                                        容器里 /app/config.yaml 就成了目录。
+#   docker compose up -d --build         # 本地构建镜像并起容器（没有 registry 镜像可拉）
+#   docker compose logs -f               # 跟日志（等同 tail -f logs/monitor.log）
+#   docker compose restart               # 改完配置重启
+#   docker compose down                  # 停止；数据在宿主 ./data ./logs ./user_data ./debug
+#                                        （bind 挂载，不是命名卷），down 不删。
+#   浏览器打开 http://127.0.0.1:8765
+#
+# 两点容器语境下才成立的注意点：
+#   1) config 里 web.host 要留空。显式值优先级高于镜像内置的
+#      TM_WEB_HOST=0.0.0.0，容器内绑回环时 -p 端口映射不可达（面板打不开、
+#      健康检查失败）。留空后容器走 0.0.0.0，宿主机直跑仍默认 127.0.0.1。
+#   2) 单实例锁 data/.instance.lock 只在同一侧有效——跨 Docker 边界不共享
+#      文件锁语义，compose 跑着时再 bash start.sh 会出现两个实例共用
+#      data/ 与 user_data/。二选一：要么 compose，要么 start.sh。
+services:
+  ticket-monitoring:
+    build: .
+    container_name: ticket-monitoring
+    ports:
+      - "8765:8765"
+    volumes:
+      - ./config.yaml:/app/config.yaml
+      - ./data:/app/data
+      - ./user_data:/app/user_data
+      - ./logs:/app/logs
+      - ./debug:/app/debug
+    environment:
+      # 容器默认 UTC，而免打扰时段、扫描静默时段、日志时间戳与 SQLite 里
+      # datetime('now','localtime') 的窗口查询都按本地时区取（core/alerter.py、
+      # core/pacing.py、report.py）。不设这里这些口径会整体偏移 8 小时。
+      TZ: Asia/Shanghai
+    restart: unless-stopped

@@ -58,6 +58,24 @@ python tools/watchdog.py                      # 前台守护
 维度（单程 / 国际 / 日历 / 明细 / 往返 / 多程 / 低价）逐渠道声明在 `core/channels.py`，
 控制台「渠道能力矩阵」页读同一份。
 
+## 容器跑法
+
+Docker Desktop 上跑同一份源码，数据落在宿主目录里。
+
+```bash
+cp config.example.yaml config.yaml   # 配置要先建出来再 up
+docker compose up -d --build         # 本地构建镜像并起容器
+docker compose logs -f               # 跟日志
+docker compose restart               # 改完配置重启
+docker compose down                  # 停止（数据留在 ./data 等目录，down 不删）
+```
+
+界面 http://127.0.0.1:8765。容器里 web.host 留空走镜像的 0.0.0.0，
+绑回环会让端口映射不可达。
+
+单实例锁 data/.instance.lock 不跨 Docker 边界：容器跑着时别再
+bash start.sh，会出现两个实例共用同一份 data/。二选一。
+
 ## 控制台
 
 `http://127.0.0.1:8765`：实时检索、配置、来源与通路、推送记录、特价雷达、健康卡、策略面板。

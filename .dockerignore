@@ -1,0 +1,23 @@
+# 构建上下文只装运行时源码；本地产物与凭据一律不进镜像。
+.git
+.venv
+venv
+__pycache__
+**/__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.monitor.pid
+config.yaml
+data
+logs
+debug
+user_data
+tests
+docs
+scripts
+*.zip
+*.lock
+*.db
+*.sqlite
