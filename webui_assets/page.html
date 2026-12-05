@@ -20979,7 +20979,8 @@ function renderLoginCards(force){
     参差（实测 1440 视口）。统一 DOM 后三列自成一列，右缘对齐。 */
  function slotBody(s,tight){
   const key=s.slot||s.plat,p=s.plat||key;
- 
+  const st=(s.status==='challenge'?'challenge':
+    (s.needs_login?'login_required':(s.status||(s.saved?'saved':'missing'))));
   const v=legacy?channelAuthView(p):null;
   const surface=s.surface_label||(legacy?'当前账号':'全端');
   const requirement=(key==='ctrip'||key==='qunar')?'必须登录':(s.requirement||reqs[key]||'');
@@ -20998,6 +20999,7 @@ function renderLoginCards(force){
        +[String(s.block.path||''),String(s.block.at||'').slice(5,16)]
          .filter(Boolean).join(' '))
     : (v?v.label:slotStatusCn(st));
+  const _stText=(v?v.label:slotStatusCn(st));
   /* r1028：双端半格只有 113px，完整状态句「已保存 · 页面可访问（该端未跑过明细）」
      实测 scrollWidth 173 / clientWidth 113 被 ellipsis 切掉一半。半格改用
      等义短句；完整句仍进 title，卡片状态徽标不受影响。 */
@@ -27809,7 +27811,7 @@ function platCN(p){
  function srxPlatIcon(p,cls,lazy){
   const im=SRX_BRAND_IMG[p]||'';
  const nm=platCN(p);
- 
+ const c='bic bic-ota '+(cls||'');
  if(!im)return '';
  return '<img class="'+c+'" data-plat="'+he(p)+'" src="'+srxLogoURL(im)+'"'+(lazy?' loading="lazy"':'')+' decoding="async" alt="" aria-hidden="true" title="'+he(nm)+' · 官方图标" onerror="srxIconErr(this)">';
 }
