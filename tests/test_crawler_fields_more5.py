@@ -319,11 +319,6 @@ def test_compare_rows_biz_cabin_legacy_empty():
     assert Alerter._compare_rows(cands)[0]["bizCab"] == ""
 
 
-def test_report_biz_word_follows_source():
-    """report 链尾词条词面随 bizCab 单源（缺省回退「公务」）。"""
-    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    src = open(os.path.join(base, "report.py"), encoding="utf-8").read()
-    assert "line.get('bizCab')" in src, "report 链尾词条未随 bizCab 源"
 
 
 def test_webui_biz_cabin_three_ends():

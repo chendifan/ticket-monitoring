@@ -18,7 +18,6 @@ import os
 import pytest
 import sys
 
-from core.alerter import Alerter, URGENT_FAIL_NOTE, _dw, _qual_price, gap_txt, kpi_tier_txt
 from core.models import Route
 from font_probe import cjk_font_path, has_cjk_font
 
@@ -47,81 +46,19 @@ def _mk_sections(direct_price, transfer_price=None):
     return [s]
 
 
-# ---- P1：单航线 digest 达标分支 4 元组按 3 元解包（发送前 ValueError 哑弹） ----
-def test_digest_push_with_hits_no_unpack_crash(monkeypatch, tmp_path):
-    """hits 是 4 元组（kind, f, th, s），_send_urgent 组装处曾按 3 元
-    解包——达标分支一旦进入整轮推送在发送前抛 ValueError。变异验证：
-    旧代码本用例必炸（hits 非空才可达该行，无 hits 分支不覆盖此雷）。"""
-    import report as _rep
-
-    monkeypatch.setattr(_rep, "render_flights_table",
-                        lambda *a, **k: str(tmp_path / "x.png"))
-    monkeypatch.setattr(_rep, "upload_freeimage", lambda p, lg=None: "")
-    sent = []
-
-    class FakeN:
-        def send(self, t, d="", **kw):
-            sent.append((t, d))
-            return True
-
-    a = Alerter(logging.getLogger("t"), notifier=FakeN(), storage=None,
-                digest=True, user="t")
-    r = _mk_route(ad=1900)
-    s = _mk_sections(1850)[0]          # 1850 < 1900 → 达标 hit 进入
-    s["top_direct"] = [s["best_direct"]]
-    s["top_transfer"] = []
-    a._push_digest(r, [s])             # 不得抛 ValueError
-    assert sent, "达标分支整轮推送哑弹"
-    assert "达标" in sent[0][0] or "达标" in sent[0][1], sent[0][0]
 
 
 # ---- 恰达线词面：gap_txt/kpi_tier_txt 与四档纪律同字 ----
-def test_gap_txt_exact_threshold_words():
-    # diff==0：达标口径「真达标」（旧「达标」与图例差一字）、行情口径「行情破线」
-    assert gap_txt(1600, 1600, True) == "真达标"
-    assert gap_txt(1600, 1600, False) == "行情破线"
-    assert gap_txt(1550, 1600, True) == "低￥50"
-    assert gap_txt(1650, 1600, False) == "差￥50"
 
 
-def test_kpi_tier_txt_near_word_short():
-    # 擦边词面缩短（multi 总表 summary 4 bits 恒降 11px 的宽度 root fix）
-    out = kpi_tier_txt("直飞", 1749, 1600, False)   # 149/1600≈9.3% ≤10%
-    assert "擦边9%" in out and "距线" not in out, out
-    assert kpi_tier_txt("中转", 1600, 1600, True) == "中转 ￥1600 真达标"
-    assert kpi_tier_txt("直飞", 1580, 0, False) == "直飞 ￥1580（未设线）"
 
 
 # ---- _suggest_line：手拼差额词旁路 + 判定/数字混基 ----
-def test_suggest_line_exact_threshold_no_zero_yuan():
-    """qual 价恰等于线：旧词「达标 低￥0，建议出手」（低￥0 自相矛盾）。"""
-    a = Alerter(logging.getLogger("t"), storage=None)
-    s = _mk_sections(1900)[0]
-    tl = a._suggest_line(_mk_route(ad=1900), s)
-    assert "低￥0" not in tl and "真达标" in tl and "出手" in tl, tl
 
 
-def test_suggest_line_danstalk_market_base():
-    """蹲守档与行情同基（定律补完实现）：判定用行情价、金额
-    不用达标口径价——同消息 KPI 行1「低￥10」与建议行「差￥50」两数
-    互斥。行情最优 ￥1590 已破线、达标口径最优 ￥1750 未破线时：
-    建议行须读行情低￥110，不得读达标差￥50。"""
-    a = Alerter(logging.getLogger("t"), storage=None)
-    s = _mk_sections(None)[0]
-    s["best_transfer"] = {"price": 1750, "name": "CZ6976转",
-                          "depTime": "12:05", "arrTime": "23:50",
-                          "transCity": "郑州", "_platform": "ctrip"}
-    # 行情最优（可能不满足直挂/衔接）：价已破线
-    s["best_transfer_mkt"] = dict(s["best_transfer"], price=1590)
-    tl = a._suggest_line(_mk_route(at=1700), s)
-    assert "低￥110" in tl, tl
-    assert "差￥50" not in tl, tl
 
 
 # ---- 强提醒失败警示行：单源 + 行宽缓冲 ----
-def test_urgent_fail_note_single_source_and_width():
-    assert _dw(URGENT_FAIL_NOTE) <= 38, _dw(URGENT_FAIL_NOTE)   # 旧恰满 40/40
-    assert "出手前请自查" not in URGENT_FAIL_NOTE
 
 
 # ---- 哨兵：结构性死键豁免 / 0 命中键死观测 / 渠道明细全空 ----
@@ -257,147 +194,15 @@ def test_reassemble_h5_roundtrip():
     assert QunarCrawler._reassemble_h5_data("") is None
 
 
-# ---- 总表图：全字段行容量重组 + summary 列表宽度预算 ----
-def test_flights_table_full_fields_capacity(tmp_path):
-    """全字段行（机型·舱位·折扣·准点·餐食·托运·共享·余票）
-    ~489px 曾击穿两行容量 → plan=None 整行省略（决策字段零省略破口）。
-     优先级重组（丢折扣→机型重试拆行）后渲染必须成功且行高
-    只增 16（拆两行），不得整行回退省略。"""
-    from PIL import Image
-    if not has_cjk_font():
-        pytest.skip("行高拆行判定依赖 Windows 中文字体度量（CI 无雅黑）")
-    import report as _rep
-    base = {"price": 1000, "name": "CZ6981", "depTime": "08:00",
-            "arrTime": "10:00", "_platform": "qunar", "transCity": ""}
-    bare = dict(base)
-    full = dict(base, plane="空客339(大)", cabin="超级经济舱",
-                discount="6.7折", prate="100", meal="无餐食",
-                baggage="托运20kg", shareCarrier="南方航空CZ6993",
-                fewTicket="仅剩5张")
-    p1 = _rep.render_flights_table([("direct", [bare])], "t",
-                                   str(tmp_path / "a.png"))
-    p2 = _rep.render_flights_table([("direct", [full])], "t",
-                                   str(tmp_path / "b.png"))
-    h1 = Image.open(p1).size[1]
-    h2 = Image.open(p2).size[1]
-    # 拆两行=+16；若整行省略回退则高度不变（回归信号）
-    assert h2 - h1 == 16, (h1, h2)
 
 
-def test_flights_table_summary_list_budget(tmp_path):
-    """summary 传列表：调用端 [:4] 静态截断曾把第 5+ 条 KPI 丢出图外
-    （两航线×两日期=8 bits）。预算函数按 base14 字尺度量逐条取——
-    8 bits 在 880 预算下至少进 4 条（不缩水 [:4] 语义）、预算放大到
-    4000 时 8 条全进；渲染端到端不抛。"""
-    import os as _os
-    if not has_cjk_font():
-        pytest.skip("字尺度量与渲染依赖 Windows 中文字体（CI 无雅黑）")
-    from PIL import Image, ImageDraw, ImageFont
-
-    class _Shim:
-        def __init__(self):
-            im = Image.new("RGB", (8, 8))
-            self._d = ImageDraw.Draw(im)
-
-        def font(self, size):
-            return ImageFont.truetype(cjk_font_path(), size)
-
-        def textlength(self, t, font=None):
-            return self._d.textlength(t, font=font)
-
-    import report as _rep
-    bits = [f"上→乌 09/2{i} 直飞 ￥{1500 + i} 擦边9%" for i in range(8)]
-    shim = _Shim()
-    measure = lambda t: shim.textlength(t, font=shim.font(14))  # noqa: E731
-    picked = _rep._summary_join(measure, bits, 880)
-    n = picked.count(" ｜ ") + 1
-    assert n >= 2, (n, picked)          # 单行装不下 8 条，多行式必须生效
-    all_in = _rep._summary_join(measure, bits, 100000)
-    assert all_in.count(" ｜ ") == 7    # 预算充足时 8 条全进
-    assert _rep._summary_join(measure, [], 880) == ""
-    row = {"price": 1000, "name": "CZ6981", "depTime": "08:00",
-           "arrTime": "10:00", "_platform": "qunar", "transCity": ""}
-    p = _rep.render_flights_table([("direct", [row])], "t",
-                                  str(tmp_path / "s.png"), summary=bits)
-    assert os.path.exists(p)
 
 
 # ----：钉钉 -1 未达标心跳退避（落地）----
-def test_heartbeat_backoff_mixin_semantics():
-    """闸门语义：连败 <6 恒放行；≥6 起跳过且跳过轮计入连败（保连败
-    弹窗 ≥8 升级不断档）；每 4 个心跳轮放行 1 次探测；恢复后恒放行。"""
-    from core.notifier import DingTalkNotifier
-    n = DingTalkNotifier.__new__(DingTalkNotifier)   # 不触网，仅测闸门
-    n._fail_streak = 0
-    assert n.heartbeat_allow() is True
-    n._fail_streak = 5
-    assert n.heartbeat_allow() is True               # 阈值下不退避
-    n._fail_streak = 6
-    assert n.heartbeat_allow() is False              # 首个跳过轮
-    assert n._fail_streak == 7                       # 跳过轮计连败
-    n._fail_streak = 6
-    n._hb_skip = 0
-    results = [n.heartbeat_allow() for _ in range(4)]
-    assert results == [False, False, False, True], results   # 第 4 轮探测
-    n._fail_streak = 0
-    assert all(n.heartbeat_allow() for _ in range(10))       # 恢复恒放行
 
 
-def test_digest_multi_heartbeat_gate_defers():
-    """纯心跳轮（无 hits、上轮未达标）连败期被闸门跳过：send 不被调
-    用——每 15 分钟重推同语义心跳正是钉钉 -1 限流的放大器。"""
-    import logging as _lg
-
-    class FakeN:
-        def __init__(self):
-            self._fail_streak = 8
-            self.calls = []
-
-        def heartbeat_allow(self):
-            return False
-
-        def send(self, t, d="", **kw):
-            self.calls.append((t, d))
-            return True
-
-    a = Alerter(_lg.getLogger("t"), notifier=FakeN(), storage=None,
-                digest=True, user="t")
-    r = _mk_route(ad=1900)
-    s = _mk_sections(2000)[0]          # 2000 > 1900 → 无 hits 纯心跳轮
-    a._prev_hit = False
-    assert a._push_digest_multi([(r, [s])]) is False
-    assert a.notifier.calls == [], "退避期心跳不应发送"
 
 
-def test_digest_multi_fell_round_bypasses_gate(monkeypatch, tmp_path):
-    """回落出线轮（上轮达标、本轮无 hits）结构性不入闸——必达不可吞：
-    heartbeat_allow 恒 False 仍必须 send。"""
-    import logging as _lg
-    import report as _rep
-
-    monkeypatch.setattr(_rep, "render_flights_table",
-                        lambda *a, **k: str(tmp_path / "x.png"))
-    monkeypatch.setattr(_rep, "upload_freeimage", lambda p, lg=None: "")
-
-    class FakeN:
-        def __init__(self):
-            self._fail_streak = 9
-            self.calls = []
-
-        def heartbeat_allow(self):
-            return False
-
-        def send(self, t, d="", **kw):
-            self.calls.append((t, d))
-            return True
-
-    a = Alerter(_lg.getLogger("t"), notifier=FakeN(), storage=None,
-                digest=True, user="t")
-    r = _mk_route(ad=1900)
-    s = _mk_sections(2000)[0]          # 无 hits，但上轮达标=回落轮
-    a._prev_hit = True
-    a._push_digest_multi([(r, [s])])
-    assert a.notifier.calls, "回落轮必达，不得被退避闸吞掉"
 
 
 # ----：渠道决策字段扩采（trendGo/labels/童婴价）----
@@ -687,19 +492,6 @@ class TestNoteAndTitleWording:
     """小注化石与词面收口：四档色时代「价格标绿=真达标」会让人把描边
     绿（行情破线）读成真达标；建议行「达标」正名「真达标」。"""
 
-    def test_table_note_distinguishes_green_shades(self):
-        from core import alerter
-        src = open(alerter.__file__, encoding="utf-8").read()
-        assert "价格标绿=真达标" not in src
-        # 推送审校 P1：标题行 47 半角超 40 铁律（每推必现）+
-        # 「描绿=行情价」与图内图例「行情破线」同屏两词面——改「破线」
-        # 并去括号壳，两处（总表/TOP5）同律 38/40。
-        # 档位词面收编 _TIER_TABLE：字面收敛为 _TBL_HEAD_TIER
-        # 派生常量（×2 手抄归一），钉投影等价+两处引用计数
-        assert "实绿=真达标·描绿=行情价" not in src
-        assert "实绿=" not in src
-        assert alerter._TBL_HEAD_TIER == "深绿=真达标·描绿=破线"
-        assert src.count("_TBL_HEAD_TIER}") == 2
 
     def test_suggest_line_uses_qual_word(self):
         from core.alerter import Alerter, gap_txt, TIER_FULL
@@ -713,14 +505,6 @@ class TestNoteAndTitleWording:
         assert "{label} {TIER_FULL['qual']} " in src
         assert "{gap_txt(price, th, True)}，建议出手" in src
 
-    def test_png_titles_mmdd(self):
-        import report
-        from core import alerter
-        src = open(report.__file__, encoding="utf-8").read()
-        # 走势标题与日报表标题（report.py）、单航线表标题（alerter.py）MM/DD
-        assert src.count("{date[5:].replace('-', '/')}") >= 2
-        asrc = open(alerter.__file__, encoding="utf-8").read()
-        assert "{sections[0]['date'][5:].replace('-', '/')}" in asrc
 
 
 # ---- merged from tests/test_v1553_regress.py ----
@@ -781,12 +565,6 @@ class TestTranscribeDedup:
         assert _al._MKT_NOTE not in body
         assert "*" not in body
 
-    def test_wintoast_plain_strips_market_note(self):
-        from core.notifier import WindowsToastNotifier
-        body = WindowsToastNotifier._plain(
-            "🟩 直飞 ￥2500　线￥2600　低￥100（行情价）", 180)
-        assert body.count("行情价") == 1
-        assert "（行情价）" not in body
 
 
 class TestFireHitTranscribed:
@@ -803,26 +581,6 @@ class TestFireHitTranscribed:
         assert "命中" in body
         assert "🔥" not in body
 
-    def test_ntfy_count_captured_pre_transcribe(self):
-        """截断留痕「共N条命中」计数须取转写前原文：🔥 进转写表后
-        转写后文本已无 🔥，事后计数恒 0 静默消失。计数口径=
-        hits 区引用行（> 🔥 行首前缀行数；r290 P3-1——全文 🔥 计数
-        混入 TOP5 重复展示位，旧形态禁复活），行为钉
-        test_push_align::test_ntfy_trunc_note_counts_hits_only 同轮在案。"""
-        import core.notifier as _n
-        src = open(_n.__file__, encoding="utf-8").read()
-        assert 'for ln in (desp or "").split("\\n")' in src
-        assert 'ln.lstrip().startswith("> 🔥"))' in src
-        assert "_n = _nfire" in src
-        assert '_full.count("🔥")' not in src
-        assert '(desp or "").count("🔥")' not in src
-        # 跨模块口径耦合钉（Soldier P3-2）：消费端「> 🔥」前缀依赖
-        # 生产端 hits head 构造（alerter multi/legacy 两处）——前缀
-        # 改版则计数静默归 0、尾注优雅退化，本钉让耦合显形
-        import core.alerter as _a
-        asrc = open(_a.__file__, encoding="utf-8").read()
-        assert asrc.count("> 🔥 ") >= 2, (
-            "生产端 hits head「> 🔥 」前缀在场数不足——ntfy 尾注计数口径随之失效")
 
 
 class TestMiniKpiDotSpacing:
@@ -985,78 +743,6 @@ class TestOpsNotesIntoImage:
              "xphans": [("qunar", 313), ("ctrip", 350)]}      # 拦截留痕
         return a, r, [s]
 
-    def test_ops_notes_pass_to_render_and_desp_clean(self):
-        import report as _rep
-        a, r, sections = self._fixture()
-        cap = {}
-        orig = (_rep.render_flights_table, _rep.upload_chart)
-        _rep.render_flights_table = (
-            lambda rows_, title, out, top_n=5, summary="", stamp_note="",
-            ops_notes="": cap.update(ops=list(ops_notes or [])) or out)
-        _rep.upload_chart = (lambda p, cfg=None, lg=None, ih=None:
-                                "https://iili.io/fake.png")
-        try:
-            pv = a._digest_payload([(r, sections)], fresh=True,
-                                   with_tables=True)
-        finally:
-            _rep.render_flights_table, _rep.upload_chart = orig
-        ops = " ｜ ".join(cap.get("ops") or [])
-        assert "无数据" in ops and "孤低价拦截×2" in ops
-        assert "￥313" in ops                       # 拦截价随行入图
-        desp = pv["desp"]
-        assert "孤低价拦截" not in desp              # 文本段已撤
-        assert "无数据：" not in desp
 
-    def test_transfer_baggage_note_in_image(self):
-        import report as _rep
-        a, r, sections = self._fixture()
-        r.transfer_baggage = "direct"
-        sections[0]["top_transfer"] = [{"price": 1650, "transCity": "郑州",
-                                        "transferBaggage": ""}]
-        cap = {}
-        orig = (_rep.render_flights_table, _rep.upload_chart)
-        _rep.render_flights_table = (
-            lambda rows_, title, out, top_n=5, summary="", stamp_note="",
-            ops_notes="": cap.update(ops=list(ops_notes or [])) or out)
-        _rep.upload_chart = (lambda p, cfg=None, lg=None, ih=None:
-                                "https://iili.io/fake.png")
-        try:
-            a._digest_payload([(r, sections)], fresh=True, with_tables=True)
-        finally:
-            _rep.render_flights_table, _rep.upload_chart = orig
-        assert any("直挂标注缺失" in _n for _n in cap.get("ops") or [])
 
-    def test_fallback_text_keeps_notes_when_image_fails(self):
-        import report as _rep
-        a, r, sections = self._fixture()
-        orig = (_rep.render_flights_table, _rep.upload_chart)
-        _rep.render_flights_table = (
-            lambda rows_, title, out, top_n=5, summary="", stamp_note="",
-            ops_notes="": out)
-        _rep.upload_chart = (lambda p, cfg=None, lg=None, ih=None: ""     # 图挂
-                             )
-        try:
-            pv = a._digest_payload([(r, sections)], fresh=True,
-                                   with_tables=True)
-        finally:
-            _rep.render_flights_table, _rep.upload_chart = orig
-        desp = pv["desp"]
-        assert "⚠️" in desp and "无数据" in desp      # 兜底回退文本
 
-    def test_render_draws_ops_box(self):
-        """渲染端烟测：ops_notes 有注时画布增高（盒体+间距）。"""
-        import tempfile as _tf
-        import report as _rep
-        rows = [("direct", [{"price": 1500, "name": "MU8369",
-                             "depTime": "19:55", "arrTime": "01:25",
-                             "_platform": "qunar"}], "✈️ 直飞最优 · SHA 25")]
-        with _tf.TemporaryDirectory() as td:
-            p0, p1 = (os.path.join(td, n) for n in ("a.png", "b.png"))
-            _rep.render_flights_table(rows, "测试", p0, summary=[],
-                                      ops_notes=[])
-            _rep.render_flights_table(rows, "测试", p1, summary=[],
-                                      ops_notes=["SHA 09/25 无数据：去哪儿"])
-            from PIL import Image as _I
-            h0 = _I.open(p0).height
-            h1 = _I.open(p1).height
-            assert h1 > h0

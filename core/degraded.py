@@ -3,8 +3,7 @@
 为什么要有它
 ------------
 "失败就跳过、只写一行日志"在本仓很常见（`except Exception: pass` 几十处）。
-问题是：**能力悄悄关掉 ≠ 一切正常**。上轮就是活例子——`geo.fix()` 调错了设备
-API，定位固定从来没生效过，只在日志里留过一行 warning，藏了十几轮才被测试撞出来。
+问题是：**能力悄悄关掉 ≠ 一切正常**。上轮就是活例子——`geo.fix()` 调错了接口，定位固定从来没生效过，只在日志里留过一行 warning，藏了十几轮才被测试撞出来。
 
 约定
 ----
@@ -23,7 +22,6 @@ import time
 
 _LOCK = threading.Lock()
 _STATE: dict = {}
-# 落盘（r1063 T96）：自检等**独立进程**写的降级也要能被面板读到
 _FILE_NAME = "degraded.json"
 _TTL_S = 24 * 3600
 
@@ -83,7 +81,6 @@ def note(cap: str, plat: str = "", detail: str = "", *, n: int = 1,
             rec["at"] = ts
     except Exception:
         pass                    # 记账失败不许影响调用方
-    # 落盘（r1063 T96）：独立进程（自检/CLI）写的降级也要能被面板读到
     try:
         disk = _load_file()
         _k = "%s|%s" % key

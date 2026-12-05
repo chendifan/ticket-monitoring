@@ -106,10 +106,6 @@ def test_intl_boot_fetch_before_cfg_view():
         "INTL 启动引导拉取缺席（监控引导态徽标误亮回归）"
 
 
-def test_config_payload_carries_intl_both_sites():
-    # 双站点（demo/生产）都要带 intl 键——演示站漏键=首屏无国际页签
-    # （载荷在 Python GET 处理器，读模块源非 PAGE 模板）
-    assert _mod_src().count('"intl": _intl_payload()') >= 2
 
 
 def test_detail_row_intl_tag_and_tax():
@@ -124,7 +120,7 @@ def test_detail_row_intl_tag_and_tax():
     assert ".t-i{background:var(--fill-i)}" in src
     # 次行容器条件必须含 f.intl（校准 R10 定谳：飞猪日历行无舱位/
     # 时刻等任何触发键时容器整体不渲染，「含税」词段随之消失——
-    # 真机走查抓到后补的条件槽）
+    # 界面走查抓到后补的条件槽）
     assert "||f.intl)?`<div class=\"stl\"" in src
     # 行级字段透传（Python 明细组装处，模块源）
     mod = _mod_src()

@@ -8,7 +8,6 @@ v2.1 §2 要求把"风控降低、爬取率/效率/速度提升"落成**可比�
 本模块就是它的**结构化出口**，并且刻意不重写 SQL：
 
 * 真出数的定义、行/次、独立日期数、平均耗时 → 全部来自 `baseline.by_path()`
-  （唯一口径，`tests/test_r1182_rates.py::test_matches_baseline_by_path` 守着）；
 * 本模块只额外算两件报表里没有的东西：**分母（总尝试次数）** 与 **p95 耗时**。
 
 口径（写在返回值里，前端直接展示，不许另编）
@@ -47,11 +46,10 @@ def _p95(vals: List[float]) -> Optional[int]:
     return int(v[k])
 
 
-# r1822：这些状态**不该进分母**——它们是"没机会成功"或"我们主动不发"：
-#   unsupported 能力边界（日期超出 App 视野等）
+#   unsupported 能力边界（日期超出站点视野等）
 #   paced       节流/TTL 主动跳过
 #   skipped     其它显式跳过
-# 把它们算进分母，会让 App 渠道的成功率长期显示成个位数（实测同程 9.9%），
+# 把它们算进分母，会让这类渠道的成功率长期显示成个位数（实测同程 9.9%），
 # 与"这家渠道其实一半查询能出数"的事实相反。
 SKIP_STATUSES = ("unsupported", "paced", "skipped")
 
@@ -98,7 +96,6 @@ def snapshot(hours: int = 12, db: str = "") -> Dict:
             key = (r["plat"], r["path"])
             _rec = attempts.get(key, r["n"]) or 0
             _sk = int(skipped.get(key, 0) or 0)
-            # r1822：能力边界/主动跳过不进分母，但要**报出来**
             tot = max(0, _rec - _sk)
             rows = r["rows"]
             item = {
@@ -116,9 +113,7 @@ def snapshot(hours: int = 12, db: str = "") -> Dict:
                 "avg_ms": int(r["avg_ms"]) if r["avg_ms"] else None,
             }
             out["by_path"].append(item)
-        # r1697：**只有尝试、没有成功**的通路也要出现。
-        # 基线那条 SQL 只统计成功状态，于是 App 渠道的 app-city / app-form /
-        # app-login 这些「一直失败」的通路在页面上压根不存在——
+        # 基线那条 SQL 只统计成功状态，于是「一直失败」的通路在页面上压根不存在——
         # 失败面被统计口径藏起来了，这与「一切可统计」相反。
         _seen = {(r["plat"], r["path"]) for r in out["by_path"]}
         for (_p2, _pa2), _tot2 in attempts.items():
@@ -208,8 +203,6 @@ def demo_snapshot(hours: int = 12) -> Dict:
         ("tongcheng", "PC", 30, 29, 147, 5, 9800),
         ("tuniu", "PC·国际", 24, 24, 1397, 4, 22700),
         ("tuniu", "H5/API", 14, 14, 461, 3, 12000),
-        ("app_zhixing", "日历", 6, 6, 281, 2, 34600),
-        ("app_qunar", "航班明细", 18, 18, 18, 6, 35100),
     ]
     by_path = []
     for plat, path, att, ok_n, rw, dates, p95 in rows:

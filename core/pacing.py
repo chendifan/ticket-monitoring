@@ -25,23 +25,18 @@ from collections import deque
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
-# 浏览器渠道与 App 渠道都来自零依赖的 core/channels.py（曾在此另写一份，
-# 加渠道必然漏改；r813 起直接用别名，不再手抄）。
-from core.channels import APP_CHANNELS, BROWSER_CHANNELS, path_cn  # noqa: E402
+from core.channels import BROWSER_CHANNELS, path_cn  # noqa: E402
 
-# 策略参数的**唯一求值入口**（r1063 T7）。链路闸门必须在这里现读，否则
 # `crawler.strategy_overrides` 里的 `渠道/维度/链路` 覆盖配了不生效——
 # 那是本仓库列为头号缺陷的一类问题。模块级导入不成环：strategy_params
 # 只依赖 channels 与 strategy_contract，后者不反向依赖 pacing。
 from core import strategy_params as sp  # noqa: E402
 
-# 策略开关（`<sid>.enabled`）的读法在参数层（`sp.switch_on`，r1063 fix-wave 2）：
 # 读点跨模块（节流/熔断在这里，统一闸门在两个采集器基类），私有名 import 会
 # 把「私有」当装饰。这里只留 import，读法本身不在这里再抄一份。
 from core.strategy_params import switch_on  # noqa: E402
 
 # 布尔词表只有**一份**（参数层 `switch_on()` 与本文件的 `_path_enabled()` 共用
-# 同一批词）：绑别名，不是第二份抄本——抄两份迟早分叉，而 r519 那三类「界面
 # 显示已关闭、后端照旧执行」正是从「两处各自理解 false」开始的。
 _TRUE_WORDS = sp.TRUE_WORDS
 _FALSE_WORDS = sp.FALSE_WORDS
@@ -58,7 +53,6 @@ _IP_MARKS = ("风控", "限流", "179991", "ip封", "ip 封")
 _CAPTCHA_MARKS = ("验证码", "滑块", "人机验证", "访问验证", "安全验证",
                   "challenge", "captcha")
 _LOGIN_MARKS = ("请登录", "未登录", "需登录", "登录失效", "会话失效")
-# **硬风控标记**（2026-11-06）：这些不是"解个验证码就过去"的挑战，而是
 # 服务端对该设备/账号的限制。实测：携程 50003「环境存在风险」、飞猪
 # 「账号风险检测 / 需实名核验」、阿里 `ContainerActivity` 白屏。
 # 对它们按小时重试**本身就在加重风险分**，所以单独给长时间冷却。
@@ -73,7 +67,6 @@ def round_backoff_minutes(interval_minutes, trips=0, blocked=0,
                            cap_min=240):
     """本轮受阻后，下一轮该**额外延后**多少分钟（纯函数）。
 
-    为什么需要（2026-11-06）：`interval_minutes` 是固定节奏（默认 30 分钟），
     不管上一轮是被风控拦了 5 家还是全绿，下一轮照常半小时后再来。
     环境已经不友好时，这种"照常节奏"正是风险继续累积的来源。
 
@@ -108,9 +101,8 @@ DEFAULTS = {
     "breaker_base_s": 300,
     "breaker_cap_s": 3600,
     "login_cooldown_s": 900,
-    # r1592：反复命中登录墙时的**封顶**（900→1800→…→此值）。
     # 偶发一次 15 分钟就回来；反复撞则逐步冷到 4 小时，
-    # 避免"每 15 分钟撞一次 × App+浏览器两个端"把账号撞进风控。
+    # 避免"每 15 分钟撞一次 × PC/H5 两个端"把账号撞进风控。
     "login_cooldown_max_s": 14400,
     # 硬风控（安全容器/限制登录/实名核验）的冷却。默认 6 小时：
     # 这类拦截按小时重试会加重风险分，宁可停久一点等它自然衰减。
@@ -123,7 +115,6 @@ DEFAULTS = {
     # 供界面显示，但 penalty 恒为 1.0，不再拉长 TTL——用户显式要求
     # 「宁可多打也别降频」时有办法做到（熔断/预热同理各有关闭项）。
     "health_penalty_enabled": True,
-    # 成功率保护的阈值（r485：原先写死在 set_health 里，用户只能开/关，
     # 不能按自己渠道的实际情况调）。四档语义保持原样，只把数字提出来：
     #   rate >= health_ok_ratio           → ×1（不降频）
     #   rate >= health_slow_ratio         → ×health_slow_factor
@@ -148,7 +139,6 @@ def _flag(v, default):
 
     `config.yaml` 是手写的，`enabled: "false"`（带引号）在 YAML 里是**字符串**，
     而 `bool("false")` 是 True —— 开关会静默失效：界面按 `!== false` 显示
-    「已关闭」，后端却仍按开启执行（r519 实测 health_penalty / breaker /
     warmup 三处全中）。字符串按常见假值词判定，与 YAML 语义一致。
     """
     if v is None:
@@ -169,7 +159,6 @@ def _num(v, default, lo, hi, cast=int):
 
 
 # 策略开关（`<sid>.enabled`）的**读法本身**在参数层：`sp.switch_on(pid,
-# *, plat=…, dim=…, path=…)`（r1063 fix-wave 2 从这里的 `_strat_on()` 搬过去）。
 # 为什么搬：消费方跨模块（本文件的节奏/限速/熔断，与两个采集器基类的统一
 # 闸门），`from core.pacing import _strat_on` 这种私有名 import 是把「私有」
 # 当装饰；而契约的可开启轴认的正是「pid 交给一个能走到 `resolve(` 的函数」。
@@ -278,11 +267,9 @@ def parse_pacing(cfg):
         p for p in (_pl or []) if p in PLATFORMS)
     # 手写 config.yaml 常见 `health_penalty_enabled: "false"`（带引号）。
     # `bool("false")` 是 True —— 开关会**静默失效**：界面显示已关闭、
-    # 后端却仍在降频（r519）。字符串按常见真值词判定，与 YAML 语义一致。
     out["health_penalty_enabled"] = _flag(
         crw.get("health_penalty_enabled"),
         DEFAULTS["health_penalty_enabled"])
-    # 阈值可配置（r485）：把写死在 set_health 里的四档提出来。钳制保证
     # 「慢档阈值 < 合格阈值」「最慢档 ≥ 慢档」这类顺序不变式，否则用户
     # 填反了会得到「成功率越高罚得越重」的反向行为。
     out["health_min_samples"] = _num(
@@ -300,12 +287,11 @@ def parse_pacing(cfg):
         crw.get("health_slowest_factor"), DEFAULTS["health_slowest_factor"],
         out["health_slow_factor"], 20.0, float)
     # 每渠道独立节奏（3 区扩展）：最小采集间隔，0=跟随全局 TTL
-    # App 渠道也要有 key：它们共用一台设备，节奏通常比浏览器更宽，
     # 缺 key 会让调度层在取值时退化成"无节奏"。
     cad = crw.get("cadence") or {}
     _cad = {}
     if isinstance(cad, dict):
-        for _p in PLATFORMS + APP_CHANNELS:
+        for _p in PLATFORMS:
             try:
                 _v = int(cad.get(_p) or 0)
             except (TypeError, ValueError):
@@ -424,8 +410,7 @@ def tier_of(age_min, near, fast_ttl, slow_ttl):
 def stagger_offset(plat, base_seconds, channels=None):
     """渠道起跑偏移：按给定渠道顺序均分（默认浏览器渠道表）。
 
-    调用方应传本轮实际渠道集（含启用的 App）；不传时保留旧行为。
-    固定（非随机）是刻意的——同一渠道每轮偏移一致，便于复现与对账；
+    调用方应传本轮实际渠道集；不传时保留旧行为。
     周期本身的随机性由调度层的 jitter 负责。"""
     base = float(base_seconds or 0)
     if base <= 0:
@@ -442,10 +427,6 @@ def stagger_offset(plat, base_seconds, channels=None):
 
 # 统一异常词表：code → (中文名, 建议动作, 是否自动自愈)
 # UI/日志/建议引擎共用一套，避免"同一个 444 在三处说三种话"。
-# r1804：App 渠道的中文名（登录建议要说清"在哪个 App 里登录"）。
-_APP_CN = {"app_ctrip": "携程 App", "app_fliggy": "飞猪 App",
-           "app_qunar": "去哪儿 App", "app_tongcheng": "同程 App",
-           "app_zhixing": "智行 App"}
 
 
 FAILURE_KINDS = {
@@ -453,7 +434,6 @@ FAILURE_KINDS = {
     "captcha": ("人机验证", "用采集同一会话去验证", False),
     "login": ("登录态失效", "重登该渠道", False),
     "soft": ("会话层软拒", "下一轮自动预热（无需人工）", True),
-    # r1657：账本里写的是 `soft_reject`（完整状态码），表里只有分类码 `soft`，
     # 于是「反复出现」里软拒也显示成「未分类」。两个都收。
     "soft_reject": ("会话层软拒", "下一轮自动预热（无需人工）", True),
     "timeout": ("请求超时", "等下一轮；连续出现再降频", True),
@@ -463,14 +443,12 @@ FAILURE_KINDS = {
     # 待办，标成"需人工"会把人推去做无用功
     "unsupported": ("渠道不支持", "无需处理（能力边界）", True),
     "error": ("未知错误", "看现场；连续出现再干预", False),
-    # r1656：以下是**账本里真的会出现**的状态码，原先全落进「未分类」。
     # 被拦（blocked）最常见：滑块/风控/限流都会写它，却说「未分类·看日志」，
     # 用户拿不到任何方向。
     "blocked": ("被拦", "查拦截原因（验证码/限流/风控）；必要时人工过一次", False),
     "challenge": ("人机验证", "用采集同一会话去验证", False),
     "waf": ("访问校验", "等冷却；多为站点风控拦截", False),
     "ad": ("广告弹层", "自动关闭，无需处理", True),
-    "anr": ("App 无响应", "自动点「等待」，无需处理", True),
     "face": ("人脸/活体核验", "需本人操作，自动化不可行", False),
     "paced": ("主动让位", "我方没发请求，不算失败", True),
     "skipped": ("跳过", "无需处理", True),
@@ -497,7 +475,6 @@ def classify_failure(statuses, note=""):
         return "soft"
     if _IP_CODE_RE.search(low) or any(k in low for k in _IP_MARKS):
         return "ip"
-    # **结构化状态优先于 note 文本**（r625）：路径状态是采集器给出的结论，
     # note 只是给人看的说明。实测一条 status=login、note 写成
     # 「需要登录，可能会弹验证码」的样本会被下面的 captcha 关键词吃掉，
     # 于是「该去重登」被判成「验证挑战」→ 冷却 300 秒而不是引导用户登录。
@@ -516,14 +493,12 @@ def classify_failure(statuses, note=""):
 def classify_evidence(statuses, note="") -> str:
     """给 ``classify_failure`` 的结论**留证**：说清是哪一条证据判的。
 
-    为什么需要：2026-11-04 翻日志发现「智行 22 次命中captcha」里绝大多数
     根本没有验证码——是"设置航线失败/没取到首页"被归成了验证挑战。但日志
     只打「命中captcha」，**看不到是哪一条证据**，于是根因查不动、只能靠猜。
 
     这里返回一句话证据（写进日志/案发现场），例如：
 
     * ``status=blocked``            → 采集器自己判的拦截
-    * ``note~=安全验证``            → 文本关键词命中（可能是误判来源）
     * ``soft_reject``               → 软拒
     """
     sts = [str(s or "") for s in (statuses or [])]
@@ -573,7 +548,6 @@ def _bucket_keys(plat, path="", channel=True):
     渠道桶是「这家站点看到的总请求量」的账，链路桶是「这条路自己发了几次」
     的账。只记后者会把「渠道每分钟 N 次」放大成「每条链路 N 次」。
 
-    `channel=False`（r1063 T8）时**只写链路桶**：渠道桶的账由
     `main.py` 为每条查询记过一次（`pac.record(c.name)`），采集器在链路
     闸门里再记一次就是**同一个请求记两遍**——`per_minute` 当场减半、
     `min_gap` 当场翻倍，两个数字都还是"合法值"，查起来只能靠猜。
@@ -590,7 +564,6 @@ def _bucket_keys(plat, path="", channel=True):
 # `why` 直接写进 `path_note(path, "paced", detail=…)`：**禁用是"没发"，
 # 不是"失败"**——记成 failed 会让一条被停用的链路把整家渠道熔断。
 PATH_DISABLED = "链路被策略停用"
-# 人工停手（r1063 T18）的说明前缀。与 `PATH_DISABLED` 分开：一个是**配置**
 # 决定的（改参数就能恢复），一个是**人**按下的（到点自动恢复，或点恢复）。
 PATH_HALTED = "链路被人工停手"
 
@@ -603,7 +576,6 @@ class ChannelBreaker:
       login        → 固定冷却（默认 15min），不累积 strikes，打 needs_login
       busy         → 0 秒（自家锁冲突，本轮让位即可）
 
-    记账键（r1063 T7）：不带 `path` 时键就是渠道（旧行为）；带 `path` 时是
     `渠道|链路`，于是「PC 这条路被风控」不会把同渠道的 H5 一起停掉。
     `snapshot()` 仍**按渠道聚合**输出——界面与既有门禁只认 `[plat]` 那一层。
     """
@@ -670,7 +642,6 @@ class ChannelBreaker:
         """**写入/清除**要落到的键。
 
         `path=""` 的语义统一为**「这一渠道的全部层级」**：渠道级键 + 该渠道
-        下所有 `plat|链路` 键（复核 2026-11-06 裁决）。因为不带 path 的调用方
         （`/api/pacing/reset`、`note_ok`、`note_warmup_ok`、`mark_cause`）都是
         「人对整家渠道的动作」：只清 `plat` 会让链路级冷却与标记**永远清不掉**
         ——面板显示「冷却中」，操作员点「解除」台账写成功、行马上又变回冷却；
@@ -698,10 +669,8 @@ class ChannelBreaker:
         算出来的**全局层**旧值（`configure()` 装进来的），它永远看不见
         `crawler.strategy_overrides` 里的渠道/维度/链路覆盖。只读它，界面
         会按 `source=channel/dimension` 渲染成「已停用（本层覆盖）」而熔断
-        照旧——正是本项目列为头号缺陷的「配了不生效」（复核 2026-11-06
         Critical）。
 
-        `dim`（r1063 fix-wave 2）：`渠道/维度` 层要命中它才查得到；只递
         `path` 不给 `dim` 时链路层同样命不中（键的第二段永远是维度）。缺省
         空串 = 只看渠道层，与迁移前逐位相同。
 
@@ -732,7 +701,6 @@ class ChannelBreaker:
     def trip(self, plat, kind, now=None, retry_after=0, note="", *, path="",
              dim=""):
         """记一次熔断。`path` 是 **keyword-only**：`note` 与 `path` 都是字符串，
-        位置调用会把「PC」绑成 note（复核 2026-11-06 指出）。`dim` 同样是
         keyword-only，只参与**开关求值**（熔断键仍是 `渠道[/链路]`）：`渠道/
         维度` 层写的 `breaker_switch.enabled: false` 要在这一层被看到，否则
         界面上「这个维度已停熔断」只是文案。"""
@@ -742,12 +710,10 @@ class ChannelBreaker:
             return 0
         with self._lock:
             st = self._rec(_book_key(plat, path))
-            # **硬风控：单独给长时间冷却**（2026-11-06）。
             # 安全容器 / 限制登录 / 需实名核验这类拦截不是"解个验证码"能过的，
             # 按 1 小时阶梯重试只会持续加重风险分。命中证据就停 challenge_cooldown_s，
             # 且**不计 strikes**（这不是普通限流，累积次数没有意义）。
             #
-            # r1063 T12c：这条长冷却受**两条策略开关**管辖，缺省即今天的行为——
             # `challenge_cooldown.enabled` 关掉 = 退回普通阶梯（用户自担风险）；
             # `captcha_solve.enabled` 关掉 = 程序不再"解个验证码就继续"，
             # 验证码一律按硬风控长冷却处理（不识别就别硬试，越试分越高）。
@@ -776,8 +742,6 @@ class ChannelBreaker:
                                     dim=dim, path=path) else 0)
                 st["needs_login"] = True
                 st["reason"] = "login"
-                # r1592：**升级式**冷却——偶发一次 15 分钟就回来，
-                # 反复撞则逐次翻倍到封顶。2026-11-11 携程/飞猪就是
                 # 被"每 15 分钟撞一次 × 两个端"撞到无法登录的。
                 if _lc > 0:
                     st["login_strikes"] = min(
@@ -823,18 +787,14 @@ class ChannelBreaker:
 
         不带 `path` 时**对所有层级都记一次成功**（见 `_targets`）：否则一次
         链路级软拒写下的 `needs_warmup` 没有任何代码会清，`_merge` 再把它抬成
-        渠道级——整家渠道就被钉在「每轮强制预热」上（`r626` 要杀的那种粘滞标记）。
 
-        **`path` 给的是哪条链路成功（r1063 fix-wave 1 把范围写死）**：
         `path=""` 的语义是「这一渠道的**全部层级**」（`_targets`）；给了
         `path` 时只清 **渠道层 + 这一条链路层**（`_keys` 的读集），**不动别的
         链路层**——`H5` 的实时冷却不许被 `PC` 的一次成功顺手免掉（复核
-        2026-11-06 第 3 条）。渠道层照清是对的：一次成功出数就证明整家还活着，
         软拒标记留着就会变成上面那种粘滞标记；而读取侧（`_keys`）本来就把
         渠道级冷却算到每条链路上，整家冷却期间根本发不出成功请求，所以清渠道
         层不会放宽任何真实拦截。
 
-        `dim`（r1063 fix-wave 2）**在这一层不参与任何决策**：成功复位不读
         参数层的开关，记账键也只有 `渠道` / `渠道|链路`。它被接受是为了让
         「决策家族」（`allow` / `trip` / `observe` / `note_ok`）签名一致——
         调用方（`main.py` 的落地归因）手上就一个 `dim`，不该为了这一句去
@@ -882,7 +842,6 @@ class ChannelBreaker:
 
         不带 `path` 时清**这一渠道的全部层级**（渠道级 + 所有 `plat|链路`）：
         面板给操作员的只有渠道级「解除」按钮，只清 `plat` 会让链路级冷却
-        点完立刻回红（复核 2026-11-06 Important 1）。带 `path` 时只清那一层
         ——调用方点名了哪条链路，就不该顺手免掉整家渠道的冷却。
         """
         with self._lock:
@@ -950,7 +909,6 @@ class TokenBucket:
     `wait_hint` 只算不睡。分钟窗口是滑动的（deque），因为站点的限流
     窗口几乎都不是整分钟对齐的，固定窗口会放过 2 倍突发。
 
-    记账键（r1063 T7）：不带 `path` 时键就是渠道（**与旧行为一致**，
     `main.py` 的渠道级调用一行都不用改）；带 `path` 时是 `渠道|链路`，
     于是「PC 刚发过」不会让同渠道的 H5 跟着白等。`snapshot()` 仍按渠道
     聚合输出（见 `_book_base`）。
@@ -999,13 +957,11 @@ class TokenBucket:
     def record(self, plat, now=None, *, path="", channel=True):
         """记一次真实外发。带链路时**渠道桶与链路桶各记一次**。
 
-        为什么渠道桶也记（复核 2026-11-06 Important 2）：`per_minute` 是
         **渠道上限**。只记链路桶的话，T8/T9 改成一链路一次闸门之后，
         「10 次/分钟」会变成「PC 10 + H5 10 + API 10 = 30 次/分钟」，
         站点看到的正是最坏的那一面。渠道桶兜住总量，链路桶只在用户显式
         给该链路配了更紧的值时才进一步收紧。
 
-        `channel=False`（r1063 T8）时**只写 `plat|链路` 桶**：渠道桶已由
         `main.py` 为每条查询记过一次，采集器的链路闸门再记一次就是重复
         计数（见 `_bucket_keys`）。
         """
@@ -1068,7 +1024,6 @@ def shadow_path_preference(paths, min_samples=5, low=0.3):
 
     返回 {"prefer": [(path, rate, attempts)...], "avoid": [...]}。
     - 仅比较同平台内各入口（PC/H5/API/日历）的路径成功率；
-    - 样本 < min_samples 不参与（防首轮波动误判）；
     - 日历路径不参与（它本来就不是明细路径；窗历同属日历族）。
     """
     ranked = []
@@ -1117,7 +1072,6 @@ def effect_verdict(effect):
     effect: storage.intervention_effect() 的返回。
     返回 (state, hint, severity)；无干预或样本不足时如实说"还不能判断"。
 
-    分域口径（r619）：这次干预的 scope 是 dom/intl 时，结论必须按**该域**
     的 before/after 判。原先只读渠道级数字，实测形态是：
     国际自检后国际仍 0%，但渠道级因国内一直很好而 100% → 判「干预有效」
     → 调用方（webui）据此把「路径劣化」的 advice 改写成「恢复中」，
@@ -1198,15 +1152,6 @@ def advise(plat, ch=None, paths=None, now=None, node=None,
                         "本轮已安排先预热再查；若连续出现，点「自检」看路径",
                 "eta_s": 0}
     if ch.get("needs_login"):
-        # r1804：App 渠道的会话在 App 里，浏览器窗口登不进去——别给错动作。
-        if str(plat or "").startswith("app_"):
-            _nm = _APP_CN.get(plat, "该 App")
-            return {"state": "login", "action": "relogin",
-                    "severity": "act",
-                    "hint": ("登录态失效：在手机上打开「%s」用手机号登录一次"
-                             "（验证码需你本人填，程序代不了）；登录后下一轮"
-                             "自动带上会话" % _nm),
-                    "eta_s": 0}
         return {"state": "login", "action": "relogin", "severity": "act",
                 "hint": "登录态失效：点「去验证」用采集同一会话过验证，"
                         "关窗即落库，别用死 cookie 继续打",
@@ -1222,7 +1167,6 @@ def advise(plat, ch=None, paths=None, now=None, node=None,
                 "hint": hint, "eta_s": left}
     attempts = sum(int((v or {}).get("attempts") or 0)
                    for v in paths.values())
-    # 优先用「在用口径」（r406）：退役通路（如被「窗历」取代的旧「日历」）
     # 留在窗口里的必败历史不该把健康渠道判成劣化。`query_attempts_live`
     # 只在确实识别出退役路径时才有值，否则回落到原口径，行为不变。
     _qa_live = node.get("query_attempts_live")
@@ -1236,7 +1180,6 @@ def advise(plat, ch=None, paths=None, now=None, node=None,
             int((v or {}).get("query_attempts") or 0) for v in paths.values())
         q_ok = int(node.get("query_ok") or 0) or sum(
             int((v or {}).get("query_ok") or 0) for v in paths.values())
-    # r1624：先问「这渠道在不在采集清单里」。不在清单里时，没有样本是
     # **正常**的（它根本没被调度），不能写「采集没在跑，去查进程」——
     # 用户会照着一句错话去排查一个不存在的故障（去哪儿实测）。
     if enabled is not None and str(plat) not in set(enabled):
@@ -1249,7 +1192,6 @@ def advise(plat, ch=None, paths=None, now=None, node=None,
                            if _last0 else ""),
                 "eta_s": 0}
     if not attempts and not q_attempts:
-        # 「近 24h 无样本」有两种原因（r516，对应用户反馈「登录配好了但渠道
         # 全红」）：① 刚启动、还没轮到这一轮；② **采集根本没在跑**。
         # 只看窗口内计数分不出这两者，一律说「先跑一轮再判断」会让第二种
         # 情形的人一直进行无效等待——而真正要看的是采集进程/调度。
@@ -1272,7 +1214,6 @@ def advise(plat, ch=None, paths=None, now=None, node=None,
     # 域级劣化优先：国内好、国际被登录墙拦住时，不应该把整家渠道
     # 判成"路径劣化"（用户会误以为国内也不能用）。
     scopes = node.get("scopes") or {}
-    # 日历族（日历/窗历）是同一类数据的不同通路：窗历（r384）上线后
     # 旧「日历」恒 444，此时不该一边显示窗历成功、一边喊日历劣化。
     # 但抑制只对「被替代的那条」成立——不能让窗历自己的低成功率也
     # 被它自己掩掉（那会把 2/50 的窗历报成正常）。族表与复发账共用
@@ -1297,8 +1238,7 @@ def advise(plat, ch=None, paths=None, now=None, node=None,
     for _sk, _sv in scopes.items():
         _sp = (_sv or {}).get("paths") or {}
         for _name, _v in _sp.items():
-            # 提示里给人看的名字：账本键名对 App 渠道是英文 id
-            # （app-list/android-runtime），原样入句读者不知道卡在哪一步。
+            # 提示里给人看的名字：账本键名是英文 id，原样入句读者不知道卡在哪一步。
             _shown = path_cn(_name)
             _n = int((_v or {}).get("attempts") or 0)
             _valid = max(0, _n - int((_v or {}).get("empty") or 0)
@@ -1325,7 +1265,6 @@ def advise(plat, ch=None, paths=None, now=None, node=None,
             _login_n = int((_v or {}).get("login") or 0)
             _okish = (int((_v or {}).get("ok") or 0)
                       + int((_v or {}).get("calendar") or 0))
-            # 判据优先用**最近一次成功之后**的登录墙连击数（r479）：
             # 24h 窗口是全量的，重登后旧行不会消失，只用「登录数/总数」
             # 会让用户刚登完又被要求再登一次（实测重登后 3 次全成功，
             # 仍判 login）。连击数一出数就清零，直接回答「现在通不通」。
@@ -1333,17 +1272,14 @@ def advise(plat, ch=None, paths=None, now=None, node=None,
             _ln_run = int((_v or {}).get("login_since_ok", -1))
             if _ln_run < 0:
                 _ln_run = _login_n
-            # r1844：**刚出过数就别催重登**。`login_since_ok` 是按路径计的，
-            # 而 `app-login` 这条路径天生不会记 ok（它就是登录墙探针），它的
-            # 连击数永远清不零、还会被域级聚合加总——于是用户刚登录、刚出数，
-            # 界面还在催「去手机上登录一次」。本域最近一小时内出过数 = 会话是通的。
-            # 用**域级**节点的 last_ok_at：命中的这条往往是 `app-login`
-            # （登录墙探针），它自己永远没有 ok。
+            # 登录墙探针这条路径天生不会记 ok，它的连击数永远清不零、还会被
+            # 域级聚合加总——于是用户刚登录、刚出数，界面还在催「去登录一次」。
+            # 本域最近一小时内出过数 = 会话是通的。所以用**域级**节点的
+            # last_ok_at：探针路径自己永远没有 ok。
             _last_ok = str(((_sv or {}).get("last_ok_at")
                             or (_v or {}).get("last_ok_at") or ""))
             _last_login = str(((_sv or {}).get("last_login_at")
                                or (_v or {}).get("last_login_at") or ""))
-            # r1851：**上次成功之后有没有再撞墙**——与时间无关，比
             # 「60 分钟内出过数」靠谱（轮询间隔就有 25–37 分钟，超过一小时
             # 没轮到它很常见，会把好会话判死）。字串比较对
             # "YYYY-mm-dd HH:MM:SS" 成立。
@@ -1354,25 +1290,18 @@ def advise(plat, ch=None, paths=None, now=None, node=None,
                 # scope/path 回传给界面选登录端：飞猪 PC 与 H5 是两套
                 # cookie，「国际 H5 被拦」必须去登 H5；只按厂商开窗
                 # （verify）打开的是 PC 窗，登完 H5 依然进不去。
-                # r1806：App 渠道给「去手机上登录」，浏览器渠道给「去登录」。
-                _is_app = str(plat or "").startswith("app_")
-                _act_txt = (
-                    ("在手机上打开「%s」用手机号登录一次"
-                     "（验证码需你本人填，程序代不了）")
-                    % _APP_CN.get(plat, "该 App")) if _is_app else "点「去登录」重存该渠道会话"
                 return {"state": "login", "action": "relogin",
                         "severity": "act", "scope": _sk, "path": _name,
                         "hint": "%s %s 近 24h 被登录墙拦 %d/%d 次、仅 %d 次"
                                 "出数——根因是会话失效，限流与换路都无效；%s"
                                 % (_dom, _shown, _login_n, _n, _okish,
-                                   _act_txt),
+                                   "点「去登录」重存该渠道会话"),
                         "eta_s": 0}
             # 登录拦截占多数、但这条路其他航线仍在正常出数 → 会话是好的，
             # 是航线级拦截。不要提重登（无效），如实说明并给可行动作。
             if _ln_run >= 8:
                 _dom = "国内" if _sk == "dom" else "国际"
-                # r1848：这句在说"其他航线"，就必须用**域级**出数——
-                # 本路径（app-login 探针）的出数天生是 0，会说出
+                # 登录墙探针这条路径的出数天生是 0，会说出
                 # 「其他航线仍在出数（0 次）」这种自相矛盾的话。
                 _scope_okish = (int((_sv or {}).get("ok") or 0)
                                 + int((_sv or {}).get("calendar")
@@ -1386,7 +1315,6 @@ def advise(plat, ch=None, paths=None, now=None, node=None,
                                 % (_dom, _shown, _login_n, _n,
                                    _scope_okish),
                         "eta_s": 0}
-            # r388：只对"最近真的在试"的路下结论。某条兜底路径可能几小时
             # 没被用到（主路径一直成功就不走它），拿半天前的旧样本报
             # 「路径劣化」等于催用户去修一条根本没在用的路。
             _age = _age_min((_v or {}).get("last_at"), now)
@@ -1413,7 +1341,6 @@ def advise(plat, ch=None, paths=None, now=None, node=None,
         if (str(name).startswith(_CAL_FAMILY)
                 and _cal_family_ok(paths, name)):
             continue
-        # r388：陈旧样本不判劣化（见上）
         _age2 = _age_min(v.get("last_at"), now)
         if _age2 is not None and _age2 > 180:
             continue
@@ -1463,7 +1390,6 @@ def advise(plat, ch=None, paths=None, now=None, node=None,
                         % cal,
                 "eta_s": 0}
     if rate < 0.5:
-        # r1744：**空转比失败更贵**。尝试很多、一次都没出数时，「观察一轮」
         # 等于让它继续白烧（App 单次 100–200 秒）。这时给「先停手排查」。
         _qatt = int(q_attempts or 0)   # 与上面同一口径（查询口径）
         _qok = int(q_ok or 0)
@@ -1505,7 +1431,6 @@ def advise(plat, ch=None, paths=None, now=None, node=None,
                 "hint": "最近一次成功已 %d 分钟，点「立即扫描」或等下一轮"
                         % int(min(ages)), "eta_s": 0}
     # 口径要写明：这里是**查询口径**（一次查询有一条路径出数就算成功），
-    # 与健康面板的轮次口径会不同（同程 query 76% vs 轮次 13% 曾让人
     # 以为两个面板互相矛盾）。有退役通路时一并说明，否则用户看到
     # 「76%」不知道旧的坏通路已经被剔除。
     _retired = [n for n in (node.get("retired_paths") or [])]
@@ -1532,7 +1457,6 @@ class Pacing:
         self._clock = clock
         self._lock = threading.RLock()
         # 原始配置留一份：`self.cfg` 是 parse_pacing 之后的**节流参数**，
-        # 开关类的原始键（path_auto_retire 等）不在里面（r1063 T206 实测）。
         self._raw_cfg = dict(cfg) if isinstance(cfg, dict) else {}
         self.cfg = parse_pacing(cfg or {})
         self._breaker = ChannelBreaker(
@@ -1550,22 +1474,12 @@ class Pacing:
         # 连续失败越多，越不该按正常节奏去戳它。
         self._fail_streak = {}
         self._health_all = {}
-        # r1063 T206：自动退役的"下次复检时间"（key = health scope key）
         self._auto_retire_next = {}
         # 兼容视图（见 `_health` property）：老代码只读，不写。
-        # 人工停手读点（r1063 T18）：由调用方注入，未注入即「没有停手」。
         self._halt_reader = None
-        # 换跑道（r1063 T23）成效计数：预置次数 / 实际换道次数 / 换道回采条数。
-        # 放在 pacing 里是为了**一份状态**（面板、健康卡、接口都读 snapshot）。
-        self._failover = {"preloads": 0, "switches": 0, "rows": 0,
-                          "last": "", "reasons": {}}
-        # 耗时构成（r1063 T27）：墙钟 / 有效工作 / 任务数 / 节流跳过数。
-        # 每渠道「在等」累计（r1063 T30）：闸门 + 渠道内部限速/退避。
         self._chan_wait = {}
-        # 会话重建次数（r1063 T48）：健康行要能说「这家已重建 N 次」，
         # 否则用户不知道系统有没有动过档案。
         self._chan_resets = {}
-        # 会话重建的判据链（r1063 T49）：连续被拦次数/类型/上次时刻/今日次数。
         # 界面要能回答「凭什么判它该重建」，而不是只显示一个次数。
         self._sr_view = {}
         self._timing = {"n": 0, "wall": 0.0, "work": 0.0,
@@ -1596,7 +1510,6 @@ class Pacing:
     def seconds_until_quiet_end(self, now=None):
         """距静默窗结束还有多少秒；不在窗内/未配置返回 None。
 
-        供调度把下一轮重排到窗口刚结束（r391）：否则跳过轮按 24–37 分钟
         接力，窗口结束后最坏再陈旧半小时。
         """
         now = self._clock() if now is None else now
@@ -1660,9 +1573,7 @@ class Pacing:
         没人配过这个键时兜底。为什么必须是方法而不是让调用方读 `pac.cfg`：
         `pac.cfg` 是 `refresh()` 那一刻的快照，而渠道级覆盖、以及"`main.py`
         的 rt["pacing"] 与采集器私有实例"这两份实例，只有现读参数层才一致
-        （复核 2026-11-06 第 1 条）。
 
-        `dim`/`path` 是作用域（r1063 fix-wave 2 起由调用点真递）：`渠道/维度`
         与 `渠道/维度/链路` 层写的 `warmup.enabled: false` 只有给了它们才查
         得到——「这条路不预热」是维度/链路级可调的正当需求。
         """
@@ -1694,19 +1605,15 @@ class Pacing:
     def record(self, plat, now=None, *, path="", channel=True):
         self._bucket.record(plat, now, path=path, channel=channel)
 
-    # ---------- 6 区：链路闸门（r1063 T7） ----------
     def _param(self, pid, plat, dim, path):
         """按 `渠道/维度/链路` 求一个策略参数；没有值就用**策略声明**的默认值。
 
         默认值不在这里重抄一份数字：`sp.PARAMS[pid].default` 是契约里那一份，
         闸门只消费它。抄第二份的后果是契约改了默认值、门却还按旧数字跑
-        （复核 2026-11-06）。
 
-        热链路（r1063 T14 已接线）：`main.py` 在启动路径与 `reload_config()`
         两处都调 `strategy_params.set_config(cfg)`，所以 `resolve()` 读到的是
         用户此刻的配置——global/channel/dimension/path 各层当场接管，闸门不必
         重建（本实例的 `self.cfg` 只在 `refresh()` 时重读，那是节流动件那一层，
-        与策略参数是两回事）。门禁 `tests/test_r1063_hot_reload.py` 钉这条：
         同一个 `Pacing` 对象，改配置后 `gate_path()` 立刻按新速率判。
 
         目录里查不到该 pid（例如策略被撤掉）时返回 `None`，由调用方兜底：
@@ -1766,7 +1673,6 @@ class Pacing:
         求值，渠道桶是全渠道共享的一份总预算），链路层按 `渠道/维度/链路` 全口径
         求值（于是 `渠道/维度/链路` 的覆盖只收紧这一条路）。
 
-        **开关按本次作用域求值**（r1063 fix-wave 2）：`rate_min_gap.enabled` /
         `rate_per_minute.enabled` 在 `渠道/维度[/链路]` 层写 `false` 时，这一次
         判定里的两腿都不设限——「这条路放开限速」正是路径级覆盖的意义。
         影响面被 `gate_path()` 的调用粒度天然框住：换个作用域再问一次，开关
@@ -1786,7 +1692,6 @@ class Pacing:
             except (TypeError, ValueError):
                 return int(self.cfg["per_minute"] or 0)
 
-        # 两条限速策略各自可关（r1063 T12c）：关掉 = 这一维不设限，**另一维照旧**
         # （最小间隔与每分钟上限是两个旋钮，关一个不该把另一个一起废掉）。
         _gap_on = switch_on("rate_min_gap.enabled", plat=plat, dim=dim,
                             path=path)
@@ -1815,7 +1720,6 @@ class Pacing:
              停用的那条直接拒绝，同渠道其它链路**不受影响**；
           2. 熔断：渠道级冷却对该渠道所有链路生效，`渠道|链路` 级冷却只停
              那一条（复合键存在的理由）。**开关本身按本次作用域求值**
-             （r1063 fix-wave 2）：`breaker_switch.enabled=false` 写在
              `渠道/维度` 层时，这个维度的链路一律放行，同渠道别的维度照旧；
           3. 限速：`rate_min_gap` / `rate_per_minute` 同样按 `渠道/维度/链路`
              覆盖求值（含它们的 `enabled` 开关，见 `_rate_limits`），**渠道桶
@@ -1826,7 +1730,6 @@ class Pacing:
         dim = str(dim or "")
         path = str(path or "")
         scope = self._scope_key(plat, dim, path)
-        # 0. **人工停手**（r1063 T18）：人按下的停手优先于一切自动策略。
         #    按「链路 → 维度 → 渠道」找：链路级停手只停这一条路，同维度
         #    其它通路照常（「可精准控制」在干预面上的落点）。
         #    读点由调用方注入（`set_halt_reader`），本模块不 import 持久化层。
@@ -1846,7 +1749,6 @@ class Pacing:
             return False, 0.0, (
                 "%s：path_fallback.enabled=false（%s）——只停这一条链路，"
                 "同渠道其它链路照常" % (PATH_DISABLED, scope))
-        # 自动退役（r1063 T206）：死链路别再白花一次完整抓取。
         _ar = self._auto_retire_why(plat, dim, path)
         if _ar:
             return False, 0.0, _ar
@@ -1856,7 +1758,6 @@ class Pacing:
                 "链路冷却中：%s 还要 %d 秒（熔断按 渠道|链路 记账，"
                 "到点自动恢复，不建议手动解除）" % (scope, remain))
         (gap_c, pm_c), (gap_p, pm_p) = self._rate_limits(plat, dim, path)
-        # 成功率保护按作用域缩放**链路**限速（r1063 T16）：
         # 该链路自己成功率差 → 只有它自己的最小间隔按倍数拉长；同维度其它
         # 链路（例如 PC 与 H5/API）不受影响。这就是「通路也算独立维度」在
         # 限速侧的落点——不缩放渠道桶，否则一条烂路会把整家拖慢。
@@ -1881,7 +1782,6 @@ class Pacing:
 
     # ---------- 3 区：分层 TTL ----------
     #
-    # 成功率保护的作用域是**三级**（r1063 T16）：
     #   链路 `(plat, dim, path)` > 维度 `(plat, dim, "")` > 渠道 `(plat, "", "")`
     # 账本里每一级都有真实样本（`path_stats` 的 `paths` / `dims` / 渠道节点），
     # 所以「H5/API 烂、PC 好」可以只压 H5/API，而不是整家一起慢下来。
@@ -1924,33 +1824,6 @@ class Pacing:
             k = str(plat or "")
             self._chan_resets[k] = int(self._chan_resets.get(k) or 0) + add
 
-    def _failover_view(self, channels) -> dict:
-        """换道成效 + **每家渠道的判据输入**（r1063 T50）。
-
-        只有成效（预置/换道/回采）回答不了用户的问题：**为什么这次没换？**
-        预算还剩几次、冷却还要多久、上次换到哪、成没成——这些是决策真正的输入，
-        由 `core.failover.state()` 从**同一个账本**读出（读数与决策同源）。
-        """
-        out = self.failover_stats()
-        # 账本/判据的根目录：生产默认 `user_data`；`TM_USER_DATA_DIR` 只作
-        # **测试注入**（端到端用例必须能把它指到临时目录，否则会读到真实账本，
-        # 更糟的是会动真实档案——真实发生过一次）。
-        import os as _os
-        _ud = _os.environ.get("TM_USER_DATA_DIR") or "user_data"
-        try:
-            from core import failover as _fo
-            keys = [k for k in (channels or {}) if not str(k).startswith("app_")]
-            out["plats"] = _fo.states(keys, None, user_data_dir=_ud)
-        except Exception:
-            out["plats"] = {}
-        # 7 天成效（r1063 T51）：进程内计数重启归零，历史账本才不会归零——
-        # 用户据此判断"这条自动策略对我到底有没有用"。
-        try:
-            from core import strategy_ledger as _led
-            out["history"] = _led.summary(days=7, root=_ud)
-        except Exception:
-            out["history"] = {}
-        return out
 
     def note_sr_state(self, plat, **kw) -> None:
         """记会话重建的**判据输入**（只保留会变的那几项，缺省项保留旧值）。
@@ -1993,10 +1866,8 @@ class Pacing:
             t["work"] = round(float(t.get("work") or 0) + k, 1)
             t["tasks"] = int(t.get("tasks") or 0) + int(tasks or 0)
             t["paced"] = int(t.get("paced") or 0) + int(paced or 0)
-            # 超时次数（r1063 T28）：栅栏超时是**纯浪费**的墙钟，必须单列——
             # 它和"节流跳过"不同，后者是我方主动不发，前者是在白等。
             t["timed_out"] = int(t.get("timed_out") or 0) + int(timed_out or 0)
-            # 限速等待（r1063 T29）：有效工作里**有多少是在等我方的令牌桶**。
             # 这个数和"抓取耗时"必须分开——前者是风控代价，后者才是可优化项。
             t["gate"] = round(float(t.get("gate") or 0) + float(gate or 0), 1)
 
@@ -2012,31 +1883,6 @@ class Pacing:
         t["fetch"] = round(max(0.0, k - g), 1)
         return t
 
-    def note_failover(self, *, preload=0, switched=0, rows=0, note="",
-                      reason=""):
-        """记一次换跑道（r1063 T23）：预置几家、真换了几次、回采到几条。
-
-        `rows` 是关键读数——换道如果一直回采 0 条，说明这条 App 通路也一起
-        被拦了，界面上要能看出来（否则用户以为"换道在生效"）。
-        """
-        with self._lock:
-            f = self._failover
-            f["preloads"] = int(f.get("preloads") or 0) + int(preload or 0)
-            f["switches"] = int(f.get("switches") or 0) + int(switched or 0)
-            f["rows"] = int(f.get("rows") or 0) + int(rows or 0)
-            if note:
-                f["last"] = str(note)[:120]
-            # 归因（r1063 T33）：换道为什么没回采到数。四种原因处理方式不同，
-            # 混成一句"回采 0 条"等于没信息。
-            if reason:
-                rs = f.setdefault("reasons", {})
-                rs[str(reason)] = int(rs.get(str(reason)) or 0) + 1
-
-    def failover_stats(self) -> dict:
-        with self._lock:
-            out = dict(self._failover)
-            out["reasons"] = dict(out.get("reasons") or {})
-            return out
 
     def set_halt_reader(self, fn):
         """注入「人工停手表读点」（r1063 T18）。
@@ -2107,7 +1953,7 @@ class Pacing:
           1. 开关 `crawler.path_auto_retire`（默认 True，可整机关掉）；
           2. 窗口内样本 >= 10 且成功率 == 0（样本少不下结论）；
           3. 最后原因命中**能力边界**词（不查/不支持/停服…）——
-             被风控拦出来的 0% 不在此列（那归熔断/换道处理）；
+             被风控拦出来的 0% 不在此列（那归熔断处理）；
           4. 距上次放行已过 24 小时（到期自动探一次，仍 0% 再停 24h）。
         """
         try:
@@ -2172,7 +2018,6 @@ class Pacing:
                                      "penalty": 1.0, "disabled": True,
                                          "why": str(why or "")[:120]}
             return
-        # 五个阈值按作用域求值（r1063 T62）：渠道/维度/链路可以各自定
         # "多低算差、罚几倍、多少样本才判"——以前只读全局，界面上的格子是装饰。
         _pl, _dm, _pt = key
         _need = int(self._scoped("health_penalty.min_samples", _pl, _dm, _pt,
@@ -2287,13 +2132,11 @@ class Pacing:
         `days_ahead` 是出发日距今天数：临期行程价格变化快，给一个更短的
         TTL；远期只做低频基线。它只缩短 TTL，不会让本该跳过的查询变快。
 
-        r1063 T15/T16：`dim`/`path` 非空时按**该链路 → 该维度 → 渠道**的
         成功率保护倍数拉长 TTL（每级样本不足自动回落，见 `_health_penalty`）。
         """
         now = self._clock()
         with self._lock:
             last = self._last.get((str(plat),) + tuple(key))
-            # 按作用域求值（r1063 T57）：渠道/维度/链路的覆盖真的生效；
             # 没配过时回落到 parse_pacing 解析出的全局值（行为不变）。
             near_ratio = float(self._scoped("near_window.ratio", plat, dim,
                                             path, self.cfg["near_ratio"]))
@@ -2323,7 +2166,6 @@ class Pacing:
                     fast_ttl = max(5, int(round(fast_ttl / 2.0)))
                 elif _d >= 30:
                     slow_ttl = min(1440, int(round(slow_ttl * 2.0)))
-        # **cadence 按「尝试」算，且在「无基线」判定之前**（2026-11-06 修）。
         # 原顺序是 `if not last: return "fast"` → cadence 永远走不到，
         # 于是从未出过数的渠道每轮都被跑（qunar 实测一天 52 次、0 成功）。
         _k = (str(plat),) + tuple(key)
@@ -2446,19 +2288,16 @@ class Pacing:
         `retry_after` 来自响应头（秒）。有它就以它为准，没有才用自算阶梯。
         返回 (kind, cooldown_s)；kind 空串表示"不算拒绝"。
 
-        `path`（r1063 fix-wave 1）：**这次证据来自哪条链路**（能确定时由
         调用方给）。给了就按 `渠道|链路` 记账，于是「PC 这条路被风控」不会
         把同渠道的 H5 一起停掉（`gate_path` 的熔断腿本来就会查这一层）；
         空串=渠道级结论（证据跨多条链路 / 调用方不知道）。关键字专用：
         `note` 与 `path` 都是字符串，位置调用会把「PC」绑成 note。
 
-        `dim`（r1063 fix-wave 2）：这次证据属于哪个**维度**。它只参与下面
         两条开关的求值（`breaker_switch.enabled` / `warmup.enabled`），不改
         记账键：熔断键仍是 `渠道` / `渠道|链路`。少了它，策略里写
         `飞猪/intl: breaker_switch.enabled: false` 就只有界面文案生效、
         熔断照旧——与「配了不生效」同一类缺陷。
 
-        熔断开关关闭时（r625）：分类照做（`cause` 仍记在通道状态里供界面
         显示「这次是被什么拦的」），但**不返回 kind**——调用方拿 kind 当
         「已熔断」的信号（写 auto_trip 台账、打「命中…熔断 Ns」、自动弹窗）。
         原实现在此只让 trip() 返回 0，kind 照旧返回，于是关掉开关后界面仍
@@ -2478,8 +2317,7 @@ class Pacing:
             with self._lock:
                 self._fail_streak[str(plat)] = int(
                     self._fail_streak.get(str(plat), 0)) + 1
-        # 留证（2026-11-04）：把"是哪一条证据判的"记下来。原来只打「命中captcha」，
-        # 而日志里智行 22 次 captcha 大多是"设置航线失败"被归错——没有证据串
+        # 而日志里某渠道 22 次 captcha 大多是"设置航线失败"被归错——没有证据串
         # 就查不动根因。这条只写内存/快照，不改任何冷却决策。
         with self._lock:
             self._last_evidence = getattr(self, "_last_evidence", {})
@@ -2500,7 +2338,6 @@ class Pacing:
                 self._cause[str(plat)] = kind
             return "", 0
         if kind == "soft" and not self.warmup_on(plat, dim, path=path):
-            # 预热开关关闭（r626）：不置 needs_warmup。那个标志只有
             # note_warmup_ok()（预热成功）才会清，而预热被关掉就永远不执行
             # ——标记会**永久挂着**；等用户哪天重开预热，一个几小时前的软拒
             # 会立刻触发一次"强制预热"。事实照旧留痕（reason / _cause），
@@ -2542,7 +2379,6 @@ class Pacing:
                 elif d:
                     health_dims.setdefault(p, {})[d] = dict(v)
             cause = dict(self._cause)
-        # 熔断关闭时的归因（r625）：未熔断不等于没被拦。把它挂到通道上，
         # 界面才能说「这轮被验证码拦了，熔断已关」而不是一片正常。
         for p, k in cause.items():
             if p in channels and not channels[p].get("reason"):
@@ -2562,12 +2398,10 @@ class Pacing:
         for p, h in health.items():
             if p in channels:
                 channels[p]["health"] = h
-        # 维度级成功率保护读数（r1063 T15）：界面据此说清「是哪个维度被降频」，
         # 而不是只看到一个渠道级倍数。没有维度样本的渠道不出现这个键。
         for p, hd in health_dims.items():
             if p in channels and hd:
                 channels[p]["health_dims"] = hd
-        # 链路级成功率保护读数（r1063 T16）：键 `"维度/通路"`，例如
         # `"detail/H5/API"`。策略面板据此逐链路显示「这一条被压到几倍」。
         for p, hp in health_paths.items():
             if p in channels and hp:
@@ -2584,19 +2418,13 @@ class Pacing:
             "last_round": rnd,
             "coverage": {
                 "sent": _sent, "ok": _ok, "soft": _soft,
-                # r388：本轮没有任何实发时 ratio=None（不是 0%）——
                 # 0% 会让「刚重启/静默窗跳过」看起来像"全军覆没"。
                 "ratio": (round(len(_ok) / len(_sent), 3) if _sent
                           else None),
             },
             "plan": plan,
-            # 换跑道成效（r1063 T23）：预置次数 / 换道次数 / 回采条数。
-            # 面板与健康卡据此说「换道这轮救回了几条」，而不是只有一句"已启用"。
-            "failover": self._failover_view(channels),
-            # 耗时构成（r1063 T27）：墙钟 / 有效工作 / 空等占比。
             # 提速先看这个：空等高 = 在等最慢的那家（栅栏），工作高 = 活真的多。
             "timing": self.timing_stats(),
-            # 能力降级账本（r1063 T60）：fail-soft 的地方要留下可查的证据。
             # 「能力悄悄关掉」≠「一切正常」——上轮的定位失效就藏在这里。
             "degraded": _degraded_snapshot(),
         }

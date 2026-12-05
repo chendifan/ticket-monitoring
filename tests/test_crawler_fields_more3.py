@@ -347,12 +347,6 @@ def test_alerter_direct_index_reads_retired():
                  'cheapest["crossDayDesc"]'):
         assert frag not in src, frag
 
-# ---- __main__ from tests/test_r241_fields.py ----
-
-if __name__ == "__main__":
-    sys.exit(pytest.main([__file__, "-v"]))
-
-
 # ---- merged from tests/test_v184_fields.py ----
 
 # 生产冻结 dump 真实行（乌鲁木齐→上海 10-06 代）：transTime='9小时'

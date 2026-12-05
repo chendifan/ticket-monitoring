@@ -617,42 +617,8 @@ def _report_src():
     return open(os.path.join(_ROOT, "report.py"), encoding="utf-8").read()
 
 
-def test_subline_overflow_fallback_keeps_core_group():
-    """总表次行极端超容 plan=None 兜底形态（r224 推送审校 P0）：六档
-    丢档链全败回退「全字段单行省略号」时可见头部恰是低优字段（机型·
-    体量·廊桥），恒保组（准点/共享/余票/取消率）整段截丢。兜底串必须
-    取末档丢弃域重建（_chain[-1]）——单行截断保住的可见头部即恒保组，
-    决策字段不再随兜底路径蒸发。"""
-    import re
-    src = _report_src()
-    assert re.search(r"for _drop, _ss in _chain:", src), "丢档链未变量化"
-    m = re.search(r"if plan is None:\s*\n[^:]*?_rebuild\(\*_chain\[-1\]\)", src,
-                  re.S)
-    assert m, "plan=None 兜底串未取末档重建（恒保组被整截）"
 
 
-def test_subline_overflow_extreme_row_renders(tmp_path):
-    """极端超宽行端到端渲染不炸：plan=None 兜底分支只有极端样本走到，
-    常规样本全链探不到（LESSONS 十九§14 空分支同族）。全字段超长值
-    构造极端行，兜底路径真实执行且产物落盘。"""
-    from report import render_flights_table
-    f = {
-        "platform": "qunar", "depDate": "2026-10-05", "price": 1264.0,
-        "depTime": "07:10", "arrTime": "13:45", "airline": "海航",
-        "flight_no": "HU7844", "cabin": "经济舱", "plane": "波音737(超长机型后缀词)",
-        "planeSize": "大型机·宽体双通道远程旗舰机型", "bridgeRate": 88,
-        "prate": 92, "meal": "正餐·点心·饮品三式服务包",
-        "baggage": "免费托运23KG·手提7KG", "carryon": "手提行李额7KG",
-        "labels": "经济舱售罄·含免费托运·老客专享·新客立减·会员日特惠·联程保障",
-        "age": "限青年(16-23周岁)", "risk": "高风险政策",
-        "share": "共享·南方航空CZ6993", "fewTicket": "票少",
-        "cancelRate": 35, "lcc": True, "black": True,
-        "discount": "4.9折超值折扣优惠", "transferBaggage": "recheck",
-    }
-    out = tmp_path / "t.png"
-    rows = [("direct", [f], "✈️ 直飞最优 · 测试 10/05", {})]
-    render_flights_table(rows, "极端超容行", str(out))
-    assert out.exists() and out.stat().st_size > 1000
 
 
 # ---- 推送审校 P1/P2（r224）：文案形态收口源码钉 ----

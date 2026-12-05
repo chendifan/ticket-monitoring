@@ -15,7 +15,6 @@ import socket
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from datetime import datetime
@@ -26,7 +25,7 @@ from core.pacing import PLATFORMS
 from core.login_slots import LOGIN_SLOTS, LOGIN_SLOT_ORDER, slot_crawler
 from crawlers.base import CHANNEL_GATE, platform_lock, channel_slot
 from core.alerter import (Alerter, _qual_price, FLIGGY_TAX_PAD,
-                          xchan_phantom_idx, NEAR_RATIO, _append_before_at)
+                           xchan_phantom_idx, NEAR_RATIO)
 from report import _rounds, recent_platform_flights, _daily_minima
 
 # 仓库根锚定（CWD 漂移免疫家族，与 main._SENT_PATH 同族收口）：
@@ -69,7 +68,7 @@ def _ud_root_runtime():
 
     `user_data_dir` 是启动级设置：`main.py` 的 `session_root` 在启动时就固定
     并注进每条爬虫，热改要重启才生效（`_effective_crawler_config()` 同理只认
-    `boot_cfg`）。所以「按实际资料目录去查文件」的地方（App 登录快照、登录卡
+    `boot_cfg`）。所以「按实际资料目录去查文件」的地方（登录快照、登录卡
     `saved` 判定）必须读 `boot_cfg`，否则热改后界面去看新目录、采集器还在旧
     目录，又是一次方向相反的分叉。
     """
@@ -158,9 +157,8 @@ def _playwright_cache_default() -> str:
     """playwright 默认内核缓存位绝对路径（不探测网络、不创建目录）。"""
     p = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or ""
     if not p:
-        base = (os.environ.get("LOCALAPPDATA") or "").strip()
-        p = os.path.join(base, "ms-playwright") if base else os.path.join(
-            os.path.expanduser("~"), ".cache", "ms-playwright")
+        p = os.path.join(os.path.expanduser("~"), "Library", "Caches",
+                        "ms-playwright")
     return os.path.abspath(os.path.expanduser(p))
 
 
@@ -183,25 +181,15 @@ def _open_file_target(which: str, cfg: dict):
     return p if p and os.path.isfile(p) else None
 
 
-_WIN_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
-    "COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
 
 
 def _bad_path_reason(abs_p: str) -> str:
-    """Windows 目标路径的静态否决项；空串=通过。"""
-    # 跨平台：CI 跑 Linux 时 os.path.splitdrive 不识别 D:，会把盘符
-    # 误当目录名并因冒号判非法。显式剥离盘符后再逐段检查。
-    _p = str(abs_p or "").replace("\\", "/")
-    _p = re.sub(r"^[A-Za-z]:", "", _p)
-    for part in re.split(r"[\\/]+", _p):
+    """目标路径名的否决项；空串=通过。"""
+    for part in str(abs_p or "").split("/"):
         if not part:
             continue
-        if any(ch in part for ch in '<>:"|?*'):
-            return "路径含 Windows 不允许的字符（<>:\"|?*）：" + part
         if part != part.rstrip(" ."):
             return "文件名/目录名不能以空格或句点结尾：" + part
-        if part.split(".")[0].upper() in _WIN_RESERVED:
-            return "使用了 Windows 保留名：" + part
     return ""
 
 
@@ -347,144 +335,16 @@ def _storage_view(cfg: dict) -> dict:
             for k in _STORAGE_SPECS}
 
 
-_DEMO_ROOT = (r"C:\TicketMonitor" if os.name == "nt"
-              else "/opt/ticket-monitor")
 
 
-def _demo_storage_view() -> dict:
-    """演示模式的路径元数据一律指向合成目录，不暴露运行机真实路径。"""
-    out = {}
-    for kind, (label, _group, _key, default, typ) in _STORAGE_SPECS.items():
-        rel = default or "ms-playwright"
-        abs_p = os.path.join(_DEMO_ROOT, *rel.split("/"))
-        parent = os.path.dirname(abs_p)
-        out[kind] = {
-            "ok": True, "kind": kind, "label": label, "raw": default,
-            "abs": abs_p, "type": typ, "default": True,
-            "exists": kind != "bdir", "is_dir": typ == "dir",
-            "size": 0 if typ == "dir" else (32768 if kind == "db" else 4096),
-            "mtime": 0, "parent": parent, "parent_exists": True,
-            "parent_writable": True, "creatable": kind == "bdir",
-            "writable": True, "invalid": "", "ancestor": _DEMO_ROOT,
-            "ancestor_exists": True, "ancestor_writable": True}
-    return out
 
 
-def _demo_runtime_view() -> dict:
-    return {"root": _DEMO_ROOT,
-            "config_path": os.path.join(_DEMO_ROOT, "config.yaml"),
-            "config_exists": True, "config_size": 1824, "config_mtime": 0,
-            "pid": 0, "version": "demo", "listen": "127.0.0.1:8799",
-            "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "tz": time.strftime("%Z") or "",
-            "argv": ["TicketMonitor.exe", "--demo"], "demo": True}
 
 
-def _demo_neutral_path(meta: dict) -> dict:
-    """把路径预检结果中的运行机根目录替换为演示合成根。"""
-    if str(getattr(_State, "version", "")) != "demo":
-        return meta
-    root = os.path.abspath(_ROOT)
-    for key in ("abs", "parent", "ancestor", "current_abs", "from", "to",
-                # `ud` 的「配置字面值指向的目录」与「实际生效目录」同样是
-                # 运行机真实路径，演示模式必须一并抹成合成根
-                "configured_abs", "effective_abs"):
-        val = meta.get(key)
-        if isinstance(val, str) and val.lower().startswith(root.lower()):
-            meta[key] = _DEMO_ROOT + val[len(root):]
-    return meta
 
 
-def _demo_pacing_globals():
-    """演示载荷里的节流开关（r628）：与真实分支同源、同默认值。
-
-    只读 `_State.cfg`，不碰磁盘；解析失败时退回与 DEFAULTS 一致的值，
-    保证「演示站看到的开关态」与「进程实际行为」一致。
-    """
-    cfg = _State.cfg or {}
-    crw = cfg.get("crawler") or {}
-    warm = crw.get("warmup") or {}
-    brk = crw.get("breaker") or {}
-    try:
-        from core.pacing import parse_pacing as _pp
-        p = _pp(cfg)
-    except Exception:
-        p = {}
-    return {
-        "warmup_enabled": bool(warm.get("enabled", True)),
-        "warmup_platforms": ", ".join(
-            [x for x in (warm.get("platforms") or p.get("warmup_platforms")
-                         or ("qunar", "fliggy", "tuniu"))
-             if x in _warmable()]),
-        "warmup_ignored": [
-            x for x in (warm.get("platforms") or [])
-            if x not in _warmable()],
-        "warmable": list(_warmable()),
-        "breaker_enabled": bool(brk.get("enabled", True)),
-        "health_penalty_enabled": bool(
-            crw.get("health_penalty_enabled", True)),
-        "health_ok_ratio": p.get("health_ok_ratio", 0.7),
-        "health_slow_ratio": p.get("health_slow_ratio", 0.4),
-        "health_slow_factor": p.get("health_slow_factor", 1.5),
-        "health_slowest_factor": p.get("health_slowest_factor", 3.0),
-        "health_min_samples": p.get("health_min_samples", 5),
-    }
 
 
-def _demo_config_payload() -> dict:
-    """演示 /api/config 与静态演示站共用的单一载荷源。
-
-    配置卡、航线摘要与 state 同源，防止静态站出现「1 条旧航线 / 9 月
-    日期」而监控页是 6 条 11 月航线的双源矛盾。
-    """
-    from core.demo import DEMO_SCAN_PLATS
-    from core.demo import demo_routes as _demo_routes
-    from wizard import CITY as _CITY_TAB
-    return {
-        "users": [{
-            "name": "演示用户",
-            "routes": [
-                {"from": r["from"], "from_name": r["from_name"],
-                 "to": r["to"], "to_name": r["to_name"],
-                 "dates": r["dates"],
-                 "alert_direct": r["alert_direct"],
-                 "alert_transfer": r["alert_transfer"]}
-                for r in _demo_routes()],
-            "notifier": {"dingtalk": {"enabled": False},
-                         "win_toast": True,
-                         "image_host": {"provider": "ghimg",
-                                        "repo": "demo/ticket-img"}},
-            "platforms": list(DEMO_SCAN_PLATS),
-            "specials": [{"enabled": True, "from": "SHA",
-                          "from_name": "上海",
-                          "max_price": 400, "days": 30}],
-        }],
-        "city": dict(_CITY_TAB),
-        "cityx": _cityx(), "intl": _intl_payload(),
-        "airline_alias": _airalias(), "demo": True,
-        "globals": {"interval_minutes": 15, "jitter_minutes": 5,
-                    "port": int(((_State.cfg or {}).get("web") or {})
-                                .get("port", 8765) or 8765),
-                    # r628：演示分支原先不回读节流开关，配置页读
-                    # `GLB.x !== false`，undefined 一律当「开」——演示站
-                    # 会展示与真实行为不符的开关态。
-                    **_demo_pacing_globals(),
-                    "android": dict((_State.cfg or {}).get("android") or {}),
-                    "run_on_start": True, "headless": True,
-                    "timeout_seconds": 45, "delay_min": 5, "delay_max": 15,
-                    "user_agent": "", "debug": False, "browser_dir": "",
-                    "db_path": "data/prices.db",
-                    "log_path": "logs/monitor.log",
-                    "user_data_dir": "user_data",
-                    "globals_abs": {
-                        "db": os.path.join(_DEMO_ROOT, "data", "prices.db"),
-                        "log": os.path.join(_DEMO_ROOT, "logs", "monitor.log"),
-                        "ud": os.path.join(_DEMO_ROOT, "user_data"),
-                        "bdir": os.path.join(_DEMO_ROOT, "ms-playwright")}},
-        "storage": _demo_storage_view(),
-        "restart": {"required": False, "changed": [], "labels": {},
-                    "running": {}, "saved": {}},
-        "runtime": _demo_runtime_view()}
 
 
 _EXIT_PROBES = ("https://myip.ipip.net", "https://api.ipify.org?format=json")
@@ -531,35 +391,6 @@ def _proxy_map_clean(pm):
     return out
 
 
-def _app_login_expired(plat: str, hours: int = 24) -> bool:
-    """账本证据：最近一次 App 采集是否以「登录失效」收尾。
-
-    快照文件存在 ≠ 会话有效。现场（2026-11-01 21:28 起）：去哪儿 App 快照
-    仍标「已保存」，但每轮都停在登录墙——登录卡却写「已保存 · 会话待验证」，
-    用户不会去重登。判据取账本最近若干条：先遇到 login/「快照已失效」→ 失效；
-    先遇到带行数的 ok → 会话可用。
-    """
-    try:
-        db = _anchored(((_State.cfg or {}).get("output") or {}).get(
-            "db_path"), "data/prices.db")
-        if not os.path.isfile(db):
-            return False
-        with sqlite3.connect("file:%s?mode=ro" % db.replace("\\", "/"),
-                             uri=True) as c:
-            rows = c.execute(
-                "SELECT path_status, rows, note FROM fetch_paths "
-                "WHERE platform=? AND fetched_at >= datetime('now', ?) "
-                "ORDER BY fetched_at DESC LIMIT 20",
-                (str(plat or ""), "-%d hours" % int(hours))).fetchall()
-        for st, n, note in rows:
-            st, note = str(st or ""), str(note or "")
-            if st == "login" or "快照已失效" in note:
-                return True
-            if st == "ok" and int(n or 0) > 0:
-                return False
-        return False
-    except Exception:
-        return False
 
 
 def _enabled_plats():
@@ -619,22 +450,13 @@ def _last_seen_of(plat):
         return ""
 
 
-def _paths_payload(hours=24, demo=False):
+def _paths_payload(hours=24):
     """PC/H5 路径账（可观测）：近 N 小时 渠道×入口 的尝试/成功/拦截。
 
     「哪条路还能出数」只在账本里有答案——同渠道 PC 92% 而 H5 41% 时，
     要收的是 H5，不是把整家渠道降频。
     """
     hours = max(1, min(24 * 90, int(hours or 24)))
-    if demo:
-        try:
-            from core.demo import demo_health
-            plats = _demo_paths_from_rounds(
-                (demo_health() or {}).get("rounds") or [])
-        except Exception:
-            plats = {}
-        return {"ok": True, "hours": hours, "platforms": plats,
-                "demo": True}
     try:
         db = _anchored(((_State.cfg or {}).get("output") or {}).get(
             "db_path"), "data/prices.db")
@@ -730,7 +552,7 @@ def _multicity_history(db_path, segments_key, limit=96):
 
 
 def _multicity_payload(route_id="", segments_key="", limit=200,
-                       demo=None, db_path="", with_history=False):
+                       db_path="", with_history=False):
     """多程整单总价只读视图（route_id / segments_key / limit）。
 
     只认 `itinerary_daily` 里由渠道页面自报的整单价；GET 不得建库建表，
@@ -741,13 +563,8 @@ def _multicity_payload(route_id="", segments_key="", limit=200,
         limit = max(1, min(500, int(limit or 200)))
     except (TypeError, ValueError):
         limit = 200
-    if demo is None:
-        demo = bool(DEMO["on"])
-    head = {"ok": True, "demo": bool(demo), "route_id": str(route_id or ""),
+    head = {"ok": True, "route_id": str(route_id or ""),
             "segments_key": str(segments_key or ""), "limit": limit}
-    if demo:
-        head.update(items=[], count=0, note="演示数据不含多程整单样本")
-        return head
     db = db_path or _anchored(((_State.cfg or {}).get("output") or {}).get(
         "db_path"), "data/prices.db")
     if not db or not os.path.isfile(db):
@@ -796,8 +613,6 @@ def _exit_check(timeout=8.0):
     换热点/重播宽带之后点一下就知道"IP 到底变没变"，不用开浏览器
     对照。只发一次请求，失败如实报错（不重试，避免自检本身变成负担）。
     """
-    if DEMO["on"]:
-        return {"ok": False, "err": "演示模式不发起外网请求", "proxy": ""}
     proxy = str(((_State.cfg or {}).get("crawler") or {})
                 .get("proxy", "") or "").strip()
     last = ""
@@ -828,38 +643,6 @@ def _exit_check(timeout=8.0):
     return {"ok": False, "err": last or "检测失败", "proxy": proxy}
 
 
-def _demo_pacing_payload():
-    """演示站只读快照：不接真 Pacing（demo 不起扫描），但要让配置页
-    的状态条有东西可渲染，避免"发布出去的演示站写着读取失败"。"""
-    from core.pacing import parse_pacing
-    pac = parse_pacing(_State.boot_cfg or _State.cfg or {})
-    # 演示载荷的渠道清单按真实渠道表派生（r652）：原先写死 5 家浏览器渠道，
-    # app_zhixing 整家不出现在演示站节流面板上——而它已经能采集、有登录入口。
-    # 来源用 cadence 的键（core.pacing 已把 App 并入），拿不到再退回 REGISTRY。
-    _ch = None
-    try:
-        _ch = [k for k in (pac.get("cadence") or {})]
-    except Exception:
-        _ch = None
-    if not _ch:
-        try:
-            from crawlers import REGISTRY as _R
-            _ch = sorted(_R.keys())
-        except Exception:
-            _ch = []
-    chans = {p: {"state": "ok", "remain_s": 0, "strikes": 0,
-                 "reason": "", "needs_login": False,
-                 "advice": {"state": "ok", "action": "none",
-                            "severity": "ok", "eta_s": 0,
-                            "hint": "演示数据，无需操作"}}
-             for p in _ch}
-    return {"ok": True, "cfg": pac,
-            "quiet": {"start": pac["scan_quiet_start"],
-                      "end": pac["scan_quiet_end"], "active": False},
-            "channels": chans, "bucket": {},
-            "last_round": {"at": "", "fast": 6, "slow": 2, "skip": 3,
-                           "trips": [], "busy": []},
-            "plan": []}
 
 
 def _startup_vals(cfg: dict) -> dict:
@@ -900,7 +683,7 @@ def _startup_vals(cfg: dict) -> dict:
     return out
 
 
-def _runtime_view(demo: bool = False) -> dict:
+def _runtime_view() -> dict:
     """运行时身份（配置页透明化）：程序根/配置文件绝对路径/PID/版本/
     配置文件体积与修改时间——「我现在跑的是哪份配置」一屏可核对。"""
     p = os.path.abspath(_State.config_path)
@@ -919,7 +702,7 @@ def _runtime_view(demo: bool = False) -> dict:
             "started_at": str(getattr(_State, "started_at", "") or ""),
             "tz": time.strftime("%Z") or "",
             "argv": list(sys.argv),
-            "demo": bool(demo)}
+}
 
 
 def _restart_view(file_cfg: dict) -> dict:
@@ -955,8 +738,6 @@ def _open_folder_target(which, cfg):
     return p if os.path.isdir(p) else os.path.dirname(p)
 
 
-# 演示模式（python webui.py --demo）：/api/* 走合成数据，POST 全部只读拦截
-DEMO = {"on": False}
 
 
 def _dur_min(txt) -> int:
@@ -981,17 +762,14 @@ NOTIFY_PAGE = _load_asset("notify.html")
 
 
 def _no_graphical_env() -> bool:
-    """当前进程是否确定没有图形环境（Docker / 无 X 的 Linux）。
+    """当前进程是否确定没有图形环境（无 X 的 Linux）。
 
     单源：登录窗口能不能弹出，只看这一处。测试改为替换本函数，
     不必再用 monkeypatch 去改进程级 `os.environ.get`——那会把补丁
-    泄漏给同进程的其它用例（实测让 `_bind_host` 读到被替换的 get，
-    容器监听地址门禁在 CI 上假红）。
+    泄漏给同进程的其它用例（实测让监听地址门禁判错）。
 
-    #14：macOS 是 posix，但窗口系统走 Quartz/Cocoa，没有 DISPLAY /
-    WAYLAND_DISPLAY。旧判据把 macOS 原生包一律判成无图形环境，
-    网页里点「渠道登录」得到 no_gui；同一台 Mac 上命令行
-    `--login` 却能弹窗。无头判定只对 Linux 成立。
+    macOS 走 Quartz/Cocoa，没有 DISPLAY / WAYLAND_DISPLAY，所以无头判定
+    只对 Linux 成立；旧判据曾把 macOS 一律判成无图形环境，点「渠道登录」得到 no_gui。
     """
     # `TM_FORCE_GUI=1`：用户明知有桌面却被判无头时的出口（GitHub #14 场景）
     if str(os.environ.get("TM_FORCE_GUI") or "").strip() in ("1", "true",
@@ -1004,9 +782,7 @@ def _no_graphical_env() -> bool:
 
 def _bind_host(cfg: dict) -> str:
     """监听地址解析单源：config web.host 显式值最优先；缺席/空时
-    TM_WEB_HOST 环境变量出口（Docker 镜像内置 0.0.0.0——容器内服务
-    绑回环时 -p 端口映射不可达：CI 冒烟 curl 与 NAS compose 双双
-    不可达实录）；都无=127.0.0.1（非容器默认行为不变）。"""
+    TM_WEB_HOST 环境变量出口（显式重定向永远放行）；都无=127.0.0.1。"""
     v = str((cfg.get("web") or {}).get("host", "") or "").strip()
     if v:
         return v
@@ -1197,7 +973,7 @@ def _trend_payload(q: dict) -> dict:
         rf["channels"] = _rch
     if _State.cfg is not None:
         # 数据源与 /api/state 同源（_State.cfg 单一事实源）——本函数
-        # 初版读 config_path，demo 态从未设置该路径，会读穿真实
+        # 初版读 config_path 会读穿真实
         # config.yaml→生产 DB（r323 P1-1）
         _db = _anchored(((_State.cfg or {}).get("output") or {}).get("db_path"),
                         "data/prices.db")
@@ -1258,9 +1034,6 @@ class _State:
     # 闸门锁（r481）：判断与占位必须原子。Handler 是多线程并发的，
     # 先判断再占位会让两个标签页同时通过（负控实测：插入让出点即双跑探测）。
     reset_lock = threading.Lock()
-    # App 渠道登录会话（r604）：与浏览器登录的 login_sessions 并列，
-    # 但载体不同——那边是 Playwright 窗口，这边是 adb 帧流。
-    app_login = None   # 惰性创建 AppLoginRegistry
     login_sessions = {}   # plat -> {"evt": Event}（进行中的网页登录窗口）
     login_errors = {}    # plat -> 最近一次登录保存失败的安全摘要
     login_saved_cb = None  # 登录保存后清理采集器缓存
@@ -1394,7 +1167,7 @@ def _strategy_tip(strategy):
 
     来源只有一个：`core/strategy_advice.advise()`（按策略分化，不是 28 条同一
     句）。`route` 是动作码对应的**真实路由**（`/api/run`、`/api/strategy/resume`
-    …），界面据此显示动作名；空串表示「只建议、无执行入口」（换身份要人决定）。
+    …），界面据此显示动作名；空串表示「只建议、无执行入口」。
     建议器炸了只让这一行没有建议，不许把整条策略行带没——所以这里吞异常并给
     一句可读的兜底，原因进 `err`。
     """
@@ -1532,7 +1305,6 @@ _STRAT_AUDIT_CACHE = {"sig": None, "rows": None, "matrix": None}
 
 def _strategy_audit_cached():
     """`(rows, matrix)`，按配置对象身份缓存。返回的两者一起用，别只拿一个。"""
-    from core import strategy_contract as _strat
     try:
         from core import strategy_params as _sp
         _cfg_obj = getattr(_sp, "_CFG", None)
@@ -1542,6 +1314,7 @@ def _strategy_audit_cached():
     if (_STRAT_AUDIT_CACHE.get("sig") == sig
             and _STRAT_AUDIT_CACHE.get("rows") is not None):
         return _STRAT_AUDIT_CACHE["rows"], _STRAT_AUDIT_CACHE["matrix"]
+    from core import strategy_contract as _strat
     rows = _strat.audit()
     matrix = _strat.matrix(rows=rows)
     # r1515：audit() 首次求值会按需初始化 strategy_params._CFG；若沿用求值
@@ -1557,22 +1330,6 @@ def _strategy_audit_cached():
     return rows, matrix
 
 
-def _demo_strategy_payload():
-    """演示用的策略载荷（r1673）：与真实载荷同源，但清空停手表。
-
-    烘焙站点是给公众看的合成数据，绝不能带上开发机 `user_data/*/
-    strategy_halt.json` 里的真实停手（否则演示不可复现，还会泄露
-    "某台机器上谁被风控了"）。
-    """
-    try:
-        out = _strategy_payload()
-    except Exception as e:
-        return {"ok": False, "demo": True,
-                "err": "演示策略载荷生成失败：%s" % str(e)[:80]}
-    out["halt"] = {}
-    out["halt_scopes"] = {}
-    out["demo"] = True
-    return out
 
 
 def _strategy_payload():
@@ -1650,11 +1407,6 @@ def _strategy_payload():
         from core.policy import read_halt as _read_halt
     except Exception as _he:
         out["errors"]["halt"] = "策略层读不到停手：%s" % str(_he)[:80]
-    # r1667：**演示态不读真实停手表**。原先 demo 会读到开发机
-    # `user_data/*/strategy_halt.json`，公开演示站与 CI 因此带上别人的停手
-    # 状态（停手按钮变「恢复」），演示不再可复现。演示只该有合成数据。
-    if DEMO["on"]:
-        _read_halt = None
     if _read_halt is not None:
         out["halt_scopes"] = {}
         for _p in out["plats"]:
@@ -1718,19 +1470,6 @@ def _strategy_payload():
             _cases.append({"name": _nm2, "count": len(_hits2),
                            "worst": (_hits2[0] if _hits2 else None),
                            "text": _fpa.summary(_hits2)})
-        # App 侧（r1063 T32）：机型池逐个核「指纹/机型/SoC/构建」是否自洽。
-        # PC 与 App 放同一段，才是"全链路"——分成两处又会出现两套口径。
-        try:
-            _n_pool, _ph = _fpa.audit_pool()
-            _cases.append({
-                "name": "App 机型池",
-                "count": len(_ph),
-                "worst": (_ph[0] if _ph else None),
-                "text": ("App 机型池 %d 个：%s"
-                         % (_n_pool, _fpa.summary(_ph)))})
-        except Exception as _pe3:
-            out["errors"]["fingerprint_app"] = ("App 机型池核账没跑起来：%s"
-                                               % str(_pe3)[:80])
         out["fingerprint"] = _cases
     except Exception as _fpe:
         out["errors"]["fingerprint"] = ("指纹核账没跑起来（不影响采集）：%s"
@@ -2166,218 +1905,18 @@ def _auto_reset(plat):
     return True, "", led
 
 
-# 配置保存互斥（r649）：/api/config 是「读 yaml → 改 → 写 yaml」的读改写序列。
-# ThreadingHTTPServer 下两个并发保存会互相覆盖——实测两次都回 200，但 3 次里
-# 有 2 次丢掉其中一项改动（A 改轮询周期、B 改 TTL，最终只有一项生效）。
-# 用户看到「保存成功」，配置已被回滚。锁要覆盖到 reload 回调结束：否则
-# 热重载可能读到别人写了一半的 yaml。
 _CFG_SAVE_LOCK = threading.Lock()
 
 
-# ── App 渠道登录（r604）──────────────────────────────────────────
-# 包一层，把 webui 的配置/日志接到 core.android.login_api 上；
-# login_api 本身不 import webui，避免循环依赖。
-APP_LOGIN_PACKAGES = {"app_zhixing": "cn.suanya.zhixing",
-                      "app_qunar": "com.Qunar",
-                      "app_fliggy": "com.taobao.trip",
-                      "app_ctrip": "ctrip.android.view",
-                      "app_tongcheng": "com.tongcheng.android"}
 
 
-def _app_login_registry():
-    from core.android.login_session import AppLoginRegistry
-    if _State.app_login is None:
-        with _State.lock:
-            if _State.app_login is None:
-                _State.app_login = AppLoginRegistry()
-    # r1063 T167：把会话表登记给 login_api，采集侧才能"看到有人在登录"并让位
-    # （否则定时轮次会把 App 切走，用户的登录会话当场作废）。
-    try:
-        from core.android import login_api as _la
-        _la.set_registry(_State.app_login)
-    except Exception:
-        pass
-    return _State.app_login
 
 
-def _app_login_ctx():
-    """构造 login_api 需要的上下文：运行时工厂 + 校验 + 快照。"""
-    from core.android.runtime import get_runtime
-
-    cfg = _State.cfg or {}
-
-    def _runtime():
-        if not (cfg.get("android") or {}).get("enabled"):
-            return None
-        return get_runtime(cfg, _State.logger)
-
-    def _needs_login(plat: str = ""):
-        return _app_login_expired(plat)
-
-    def _verify(plat: str = ""):
-        """dump 首页判断是否真的登录了（只认明确的登录墙文案）。"""
-        rt = _runtime()
-        dev = rt.device() if rt else None
-        if dev is None:
-            return True, "无法校验（设备不可用）"
-        xml = dev.dump()
-        if not xml:
-            return True, "无法校验（未取到页面）"
-        # 每个渠道的登录墙形态不同：去哪儿是手机号表单，智行是「立即登录」
-        # 文案。混用会把「去哪儿登录页」判成已登录，登录卡提前变绿。
-        if (plat or "") == "app_qunar":
-            if "请输入手机号" in xml or "获取验证码" in xml:
-                return False, "页面仍是手机号登录页，请完成登录后再试"
-        if (plat or "") in ("app_ctrip", "app_fliggy"):
-            try:
-                act = dev.current_activity() or ""
-            except Exception:
-                act = ""
-            if "CtripLoginActivity" in act:
-                return False, "页面仍是携程登录页，请完成登录后再试"
-            if "login" in act.lower():
-                return False, "页面仍是飞猪登录页，请完成登录后再试"
-        try:
-            from crawlers.app_zhixing_parse import detect_state
-            st = detect_state(xml)
-        except Exception:
-            st = "unknown"
-        if st == "login":
-            return False, "页面仍是登录墙，请完成登录后再试"
-        return True, "已离开登录墙"
-
-    def _snapshot_info(plat: str = "") -> dict:
-        """快照文件是否存在（含 mtime），供登录卡显示「已保存」。
-
-        不需要设备：只读本地文件。没有它时用户登录完、会话结束后卡片
-        一直显示「未保存会话」，与事实相反。
-        """
-        try:
-            # 目录必须与采集器**实际在写**的那个一致（唯一口径 + 启动级，
-            # 见 `_ud_root_runtime()`）。原来自己 `_anchored(... or
-            # "user_data")` 算一遍：装了 `TM_USER_DATA_DIR` 就永远找不到
-            # 采集器写在 env 目录里的快照，卡片一直显示「未保存会话」，
-            # 与事实相反——这是「界面说没有、其实有」的方向（T6 Critical
-            # 的镜像形态，r1063 T10 复核）。
-            udir = _ud_root_runtime()
-            p = os.path.join(udir, "android_snapshots",
-                             (plat or "app_zhixing") + ".tar.gz")
-            if not (os.path.isfile(p) and os.path.getsize(p) > 0):
-                return {"exists": False}
-            return {"exists": True, "mtime": os.path.getmtime(p),
-                    "size": os.path.getsize(p)}
-        except OSError:
-            return {"exists": False}
-
-    def _snapshot(plat: str = ""):
-        """导出**当前登录渠道**的登录态。
-
-        plat 来自 handle_finish 的契约（回调本就拿得到渠道 id）。此前这里
-        把包名与快照名写死成智行：在去哪儿 App 登录后点「保存会话」，
-        落盘的是 app_zhixing.tar.gz——界面显示已保存，下次采集却永远
-        「快照已失效」。这类缺陷不抛异常，日志还会写「快照 0.6 MB」。
-        """
-        plat = str(plat or "").strip() or "app_zhixing"
-        pkg = APP_LOGIN_PACKAGES.get(plat)
-        if not pkg:
-            return False, f"该渠道没有登记包名：{plat}"
-        rt = _runtime()
-        dev = rt.device() if rt else None
-        if dev is None:
-            return False, "设备不可用"
-        try:
-            from core.android.snapshot import SnapshotManager, SnapshotStore
-            # 快照与浏览器登录态同放 user_data 下：同为本地凭证，
-            # 同受「资料目录整体搬迁」那套启动级逻辑管理。
-            # 目录用 `_ud_root_runtime()`（唯一口径 + 启动级）：导出的快照
-            # 必须落在采集器会去恢复的那个目录，否则「登录一次永久复用」
-            # 从导出那一刻就失效；相对路径直接 join 还会随 cwd 漂移。
-            udir = _ud_root_runtime()
-            store = SnapshotStore(os.path.join(udir, "android_snapshots"))
-            mgr = SnapshotManager(dev, store, pkg)
-            return mgr.export(plat)
-        except Exception as e:
-            return False, f"快照失败：{type(e).__name__}"
-
-    def _device_state(plat: str = "") -> dict:
-        """**账本侧证据**：这台 App 在设备上最近一次采集到底出没出数。
-
-        为什么需要（r1372，用户原话：「为什么后台不能发现 App 已经登录了，
-        状态自动幂等？浏览器一样」）：浏览器卡片的「会话有效」是从 profile /
-        快照推出来的**自动结论**，而 App 卡片只看「有没有导过快照」——
-        设备上明明登着、账本里明明有 ok 行，界面却只说「未保存会话」。
-
-        判据纯读库、不碰设备，所以**幂等**（重启后结论一致，也不会占用设备锁）：
-          · 最近一次 `ok/calendar` 晚于（或等于）最近一次 `login` → 设备登录有效；
-          · 否则最近一次是 `login` → 设备上被要求登录；
-          · 账本里没有该渠道记录 → 未知（不猜）。
-        """
-        plat = str(plat or "").strip()
-        if not plat:
-            return {}
-        db = _anchored(((_State.cfg or {}).get("output") or {}).get(
-            "db_path"), "data/prices.db")
-        try:
-            con = sqlite3.connect("file:%s?mode=ro" % db.replace("\\", "/"),
-                                  uri=True, timeout=3)
-        except Exception:
-            return {}
-        try:
-            def _last(statuses):
-                marks = ",".join("?" * len(statuses))
-                row = con.execute(
-                    "select max(fetched_at) from fetch_paths "
-                    "where platform=? and path_status in (%s)" % marks,
-                    (plat,) + tuple(statuses)).fetchone()
-                return str((row and row[0]) or "")
-
-            ok_at = _last(("ok", "calendar"))
-            login_at = _last(("login",))
-        except Exception:
-            return {}
-        finally:
-            try:
-                con.close()
-            except Exception:
-                pass
-        if ok_at and (not login_at or ok_at >= login_at):
-            return {"state": "logged_in", "at": ok_at,
-                    "why": "设备登录有效：最近一轮 App 采集出过数（%s）" % ok_at}
-        if login_at:
-            return {"state": "login_wall", "at": login_at,
-                    "why": "设备上被要求登录：最近一次 App 采集命中登录墙（%s）"
-                           % login_at}
-        return {"state": "unknown", "at": "",
-                "why": "账本里还没有该渠道的采集记录"}
-
-    return {"packages": APP_LOGIN_PACKAGES,
-            "runtime_factory": _runtime,
-            "verify": _verify,
-            "snapshot": _snapshot,
-            "snapshot_info": _snapshot_info, "needs_login": _needs_login,
-            "device_state": _device_state}
-
-
-def _test_email_launch() -> str:
-    """测试邮件 launch：按配置 base_url 公网判定。
-    独立模块级函数=执行级可测（曾内联三元表达式
-    中变量名写错 NameError，被端点 except 吞成「发送失败」，源钉
-    grep 抓不到执行错误）。"""
-    from core.notifier import launch_is_public
-    bu = str(((_State.cfg or {}).get("web") or {})
-             .get("base_url", "") or "").strip()
-    return bu if launch_is_public(bu) else ""
 
 
 _LOGIN_PLATS = ("qunar", "ctrip", "tongcheng", "tuniu", "fliggy")
-# 「自检」是健康诊断卡的动作，不是登录：App 渠道也有诊断卡（health_diag
-# 按启用渠道出卡），必须能自检；拿登录槽位表当白名单会让 App 卡上的
-# 按钮永远报「未知渠道」。
-from core.channels import APP_CHANNELS as _APP_CHANNELS  # noqa: E402
-_SELFCHECK_PLATS = tuple(_LOGIN_PLATS) + tuple(_APP_CHANNELS)
-# 可干预端点（解除/自检/验证/预热）必须与渠道全集同源：App 渠道也在
-# 节流表里出按钮，只按浏览器五家校验会直接 400「未知渠道」。
-_ALL_PLATS = tuple(PLATFORMS) + tuple(_APP_CHANNELS)
+_SELFCHECK_PLATS = tuple(_LOGIN_PLATS)
+_ALL_PLATS = tuple(PLATFORMS)
 # r1169：**登录状态的唯一真源**。后端只认这 7 档（+1 个兜底），
 # 槽位/卡片/chip 的文案与色调都由 `state7` / `state_cn` 派生。
 # 以前后端有 10 个 status 词、前端另有三套各写一份的中文表（LBL /
@@ -2550,7 +2089,7 @@ def _path_block_from_rows(rows, entry="", saved_at=0.0):
     会话保存。明细证据（scopes.detail_at）没有入口归属，不能拿来解除某个
     入口的拦截——r813g 现场：H5/API 与 PC 同一秒成功，PC 的滑块被当成
     「已恢复」，登录卡显示 available（用户点名的「途牛 PC 要验证码，
-    为什么登录处看不到」）。看不懂的 blocked（如 App 城市页失败）不冒充
+    为什么登录处看不到」）。看不懂的 blocked（如未完成的导航失败）不冒充
     验证/登录。
     """
     ok_at = {}
@@ -2944,7 +2483,7 @@ def _challenge_target(key: str) -> dict:
         return {"ok": False, "err": "该槽位当前没有待处理的人机验证"}
     if not blk.get("url"):
         return {"ok": False,
-                "err": "账本没有记录被拦页地址——请用「弹窗登录」完成验证"}
+                "err": "账本没有记录被拦页地址——请用「强提醒登录」完成验证"}
     _p = str(blk.get("path") or "").upper()
     return {"ok": True, "plat": str(sl.get("plat") or ""), "slot": str(key),
             "url": str(blk.get("url")),
@@ -2970,11 +2509,7 @@ def _spawn_cli_login(plat: str) -> tuple:
             script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                   "main.py")
             cmd = [_sys.executable, script, "--login", plat]
-        kw = {}
-        if os.name == "nt":
-            kw["creationflags"] = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-        subprocess.Popen(cmd, cwd=os.getcwd(), close_fds=True, **kw) \
-            if os.name != "nt" else subprocess.Popen(cmd, cwd=os.getcwd(), **kw)
+        subprocess.Popen(cmd, cwd=os.getcwd(), close_fds=True)
         return True, "已在独立进程打开登录窗口（与命令行 --login 同一条路）"
     except Exception as e:
         return False, "另起登录进程也失败：%s" % str(e)[:120]
@@ -3037,14 +2572,14 @@ def _start_login(plat: str, slot: str = "", url: str = "",
             return {"ok": False,
                     "err": "该登录槽位窗口已打开——请在窗口完成登录后点「我已登录完成」"}
         # 有头浏览器可行性（GitHub #10）：这个接口只是「起线程」，真正的
-        # 开窗在后台发生——在没有图形环境的容器里（Docker / 无 X 的 Linux）
+        # 开窗在后台发生——在没有图形环境的机器上必然失败
         # 必然失败，而用户收到的是「登录窗口已弹出」，随后什么也没发生，
         # 八个浏览器、两种系统都试过也没用（issue 原话）。这里同步判一次，
         # 把「打不开」的原因直接回给点击者，而不是让他等一个不存在的窗口。
         _no_gui = _no_graphical_env()
         if _no_gui:
             _msg = ("当前服务没有图形环境（未设置 DISPLAY / WAYLAND_DISPLAY），"
-                    "无法弹出有头浏览器窗口。Docker 部署请改用「导入会话」或"
+                    "无法弹出有头浏览器窗口。请改用「导入会话」，或"
                     "在宿主机本机运行后用同一份 user_data；命令行可用 "
                     "python main.py --login 在桌面环境完成登录。")
             _State.login_errors[key] = _msg
@@ -3393,27 +2928,16 @@ def _finish_login(plat: str, slot: str = "") -> dict:
     sess["saving"] = True
     sess["phase"] = "saving"
     sess["phase_at"] = time.time()
-    SRX_LOGIN_T=0;SCAT=0;
     sess["evt"].set()
     # Acknowledges the save request; only the worker may publish saved/pending.
     return {"ok": True, "plat": plat, "slot": key,
             "saving": True, "saved": False}
 
 
-# 登录槽位的 plat → 同厂商的 App 渠道（登录一次，两边都清墙）
-# r1163：**从 APP_CHANNELS 派生，禁止写死**。此前 tuniu 指向 "app_tuniu"，而
-# `core.channels.APP_CHANNELS` 只有五家（app_zhixing / app_qunar / app_fliggy /
-# app_ctrip / app_tongcheng）——不存在 app_tuniu。于是途牛登录保存后，
-# 「同厂商一起清墙」和「同厂商 App 复探」对途牛静默失效，用户读到的是
-# 「APP 也登录了，但页面没变」。派生写法天然对齐：加渠道自动生效，删渠道不再幽灵。
-VENDOR_APP_PLATS = {
-    _vp: tuple(_va for _va in _APP_CHANNELS if _va == "app_" + _vp)
-    for _vp in PLATFORMS
-}
 
 
 def _kick_login_probe(plat: str) -> dict:
-    """登录成功后异步复探（r1063 T134）：浏览器通路 + 同厂商的 App 渠道。
+    """登录成功后异步复探（r1063 T134）。
 
     不阻塞登录请求：起一个 daemon 线程顺序探，结果写进路径账（矩阵里可见）。
     任何异常都吞掉——登录已经是成功路径。
@@ -3432,8 +2956,7 @@ def _kick_login_probe(plat: str) -> dict:
     base = str(plat or "").split(":")[0]
     if base.endswith("_h5"):
         base = base[:-3]
-    targets = [base] + [t for t in VENDOR_APP_PLATS.get(base, ())
-                        if t in _ALL_PLATS]
+    targets = [base]
     targets = [t for t in targets if t in _ALL_PLATS]
 
     def _run():
@@ -3453,7 +2976,7 @@ def _kick_login_probe(plat: str) -> dict:
 
 
 def _clear_login_wall_memo(plat: str, key: str = "") -> list:
-    """清掉某渠道的登录墙记忆（App 侧 json + service_state memo）。
+    """清掉某渠道的登录墙记忆（json + service_state memo）。
 
     返回被清掉的项（用于日志）。任何异常都不抛出——登录已经是成功路径，
     清理失败不该让它变成失败。
@@ -3464,11 +2987,6 @@ def _clear_login_wall_memo(plat: str, key: str = "") -> list:
     if base.endswith("_h5"):
         base = base[:-3]
     names = {base, str(key or "")}
-    # r1063 T130：同厂商的 App 渠道也一起清（浏览器登录成功 = 账号可用）
-    for v, apps in VENDOR_APP_PLATS.items():
-        if base == v or base in apps:
-            names.update(apps)
-            names.add(v)
     names.discard("")
     try:
         from core.yield_stats import user_data_root
@@ -3485,7 +3003,7 @@ def _clear_login_wall_memo(plat: str, key: str = "") -> list:
             pass
         try:
             from core import service_state as _ss
-            for kind in ("login_wall", "app_gone"):
+            for kind in ("login_wall",):
                 if _ss.until(root, p, kind) > 0:
                     _ss.clear(root, p, kind)
                     cleared.append("%s·%s" % (p, kind))
@@ -3541,89 +3059,10 @@ def _verify_login_slot(key: str) -> dict:
     return result
 
 
-# ── 更新闭环（r1197）────────────────────────────────────────────
-# 页面要能：看版本 → 一键检查 → 一键升级（后台带进度）→ 回滚 → 知道"要重启一次"。
-# 升级/回滚的**文件语义**全在 `core/update.py`（已用真 zip 验过：备份、跳过用户
-# 资产、失败回滚）；这里只做"状态机 + 触发线程"，不重复实现覆盖逻辑。
-_UPDATE_LOCK = threading.Lock()
-_UPDATE_JOB = {"state": "idle", "pct": 0, "msg": "", "ok": None, "at": ""}
 
 
-def _update_status() -> dict:
-    from core import update as _up
-    try:
-        info = _up.check()
-    except Exception as e:
-        info = {"ok": False, "err": "%s: %s" % (type(e).__name__, str(e)[:120])}
-    with _UPDATE_LOCK:
-        job = dict(_UPDATE_JOB)
-    try:
-        baks = _up.list_backups()
-    except Exception:
-        baks = []
-    return {"ok": True,
-            "local": str(_up.local_version() or ""),
-            "latest": str(info.get("latest") or ""),
-            "has_update": bool(info.get("has_update")),
-            "reason": str(info.get("reason") or ""),
-            "cached": bool(info.get("cached")),
-            "check_err": str(info.get("err") or ""),
-            "job": job, "backups": len(baks),
-            "next": "升级与回滚都是文件替换，完成后需要重启一次程序"}
 
 
-def _update_start_async() -> dict:
-    """后台下载 + 应用；立刻返回。进度用 `/api/update/status` 轮询。"""
-    # r1352：**先确认真的有新版本**再进下载状态。旧实现不查 has_update，
-    # 页面在状态还没取回时点「下载并升级」也会起任务——最新版用户因此
-    # 反复下载/覆盖同一个包。检查失败也不放行：宁可让人先重试检查。
-    from core import update as _up0
-    try:
-        _chk = _up0.check()
-    except Exception as e:
-        return {"ok": False, "err": "无法确认新版本：%s: %s"
-                % (type(e).__name__, str(e)[:100])}
-    if not _chk.get("ok"):
-        return {"ok": False, "err": "无法确认新版本：%s"
-                % (_chk.get("err") or "检查更新失败")}
-    if not _chk.get("has_update"):
-        return {"ok": False, "err": "已是最新版本（%s），无需升级"
-                % (_chk.get("latest") or _chk.get("local") or "")}
-    with _UPDATE_LOCK:
-        st = str(_UPDATE_JOB.get("state") or "idle")
-        if st in ("downloading", "applying"):
-            return {"ok": False, "err": "已经在升级中（%s）" % st,
-                    "job": dict(_UPDATE_JOB)}
-        _UPDATE_JOB.update({"state": "downloading", "pct": 5,
-                            "msg": "准备中", "ok": None,
-                            "at": time.strftime("%Y-%m-%d %H:%M:%S")})
-
-    def _set(state, pct, msg):
-        with _UPDATE_LOCK:
-            _UPDATE_JOB.update({"state": state, "pct": int(pct),
-                                "msg": str(msg)[:160]})
-
-    def _run():
-        from core import update as _up
-        try:
-            _set("downloading", 20, "正在下载更新包")
-            _up.download()
-            _set("applying", 60, "正在应用（先备份再覆盖）")
-            rep = _up.apply()
-            if rep.get("ok"):
-                _set("done", 100, "已应用；请重启程序生效（备份：%s）"
-                     % os.path.basename(str(rep.get("backup") or "")))
-            else:
-                _set("failed", 100, rep.get("err") or "应用失败")
-            with _UPDATE_LOCK:
-                _UPDATE_JOB["ok"] = bool(rep.get("ok"))
-        except Exception as e:
-            _set("failed", 100, "%s: %s" % (type(e).__name__, str(e)[:120]))
-            with _UPDATE_LOCK:
-                _UPDATE_JOB["ok"] = False
-
-    threading.Thread(target=_run, daemon=True, name="update-apply").start()
-    return {"ok": True, "state": "started", "job": dict(_UPDATE_JOB)}
 
 
 def _slots_due_for_verify(verify_map, now=None, ttl_s=1800):
@@ -3706,13 +3145,7 @@ def _quiet_view() -> dict:
 
 def _next_run() -> str:
     """调度器下一轮时间（SCHED 未起/打包单跑时返回空串）。
-    demo 模式合成演示值：⏱ 倒计时 chip 与 header 三行折行形态是
-    生产常态元素，demo 缺该字段时全链零覆盖（r302 审计 T1），
-    --hdh 动态单源与吸顶补偿随之获得演示面回归载体。"""
-    if DEMO["on"]:
-        from datetime import timedelta as _td
-        return (datetime.now() + _td(minutes=5)).strftime(
-            "%Y-%m-%d %H:%M:%S")
+    ⏱ 倒计时 chip 与 header 三行折行形态是生产常态元素（r302 审计 T1）。"""
     try:
         from core.scheduler import SCHED
         if SCHED:
@@ -4197,7 +3630,7 @@ def _probe_takeover_url(plat, fc, tc, fn, tn, date):
         from_code=str(fc or "").upper(), to_code=str(tc or "").upper(),
         from_name=str(fn or fc or ""), to_name=str(tn or tc or ""))
     # r1063 T70：先问"该端登录入口"——`_build_view_url` 给的是**查看详情**深链
-    # （途牛那条是 H5），拿它当登录弹窗会弹错端（用户实测：PC 弹成 m.tuniu.com）。
+    # （途牛那条是 H5），拿它当登录强提醒会弹错端（用户实测：PC 弹成 m.tuniu.com）。
     try:
         from core.channel_links import login_entry_url as _leu
         url = _leu(plat, "pc")
@@ -4539,10 +3972,6 @@ def _probe_search(frm, to, date, plats, legs=None, task=None, cancel=None,
     globals()["_PROBE_LAST"] = _now0
     cfg = (_State.cfg or {})
     crawler_cfg = dict(cfg.get("crawler") or {})
-    # 探针与定时采集必须拿到同一份 android 段（r630）：这里自建爬虫实例，
-    # 少了这一段时 App 渠道会一律报 runtime not ready: disabled——
-    # 「渠道自检」按钮点了永远失败，而定时采集其实正常。
-    crawler_cfg["android"] = cfg.get("android") or {}
     t0 = _time.time()
     batch = raw_legs is not None
 
@@ -5097,18 +4526,13 @@ def _srx_health(frm, to, date, db=None):
     conn = sqlite3.connect(db)
     conn.row_factory = sqlite3.Row
     byp, captured = {}, {}
-    # 覆盖面：默认五家 + 用户启用的 App + **该航线/日期在库里真出现过的
-    # 渠道**。只遍历 `PLATFORM_CN` 时 App 渠道的字段覆盖率从不被审计——
-    # 界面上看起来「没有这件事」，而不是「覆盖率为 0」。
-    # 「库里出现过」必须自己算：只靠 `_State.users` 的话，历史上采过、
-    # 后来被停用的渠道会从审计里消失，等于把已存在的问题藏起来。
     _present = sorted({
         str(r[0]) for r in conn.execute(
             "SELECT DISTINCT platform FROM flight_prices "
             "WHERE from_city=? AND to_city=? AND depart_date=?",
             (fc, tc, str(date))).fetchall() if r and r[0]})
     _plats = _diag_platforms(_present)
-    _names = dict(_A.PLATFORM_CN, **_A.PLATFORM_CN_EXTRA)
+    _names = dict(_A.PLATFORM_CN)
     try:
         # 每平台最近 3 条成功 raw；SQL 侧 LIMIT，避免把全历史 extra
         # （热门航线可达数百 MB）读入内存后再丢弃。
@@ -5169,22 +4593,16 @@ def _srx_links(frm, to, date):
     import re as _re
     if date and not _re.match(r"^\d{4}-\d{2}-\d{2}$", str(date)):
         raise ValueError("date must be YYYY-MM-DD")
-    # App 渠道没有网页落地页（真机内采集）：也占一行并带 app 标记，
-    # 前端才能说「App 无网页落地页」而不是笼统的「本态不供落地页」。
-    _apps = [{"key": p, "name": cn, "url": "", "ok": False, "app": True,
-              "note": "App 渠道走 Android 真机采集，没有网页落地页"}
-             for p, cn in _A.PLATFORM_CN_EXTRA.items()
-             if p in _APP_CHANNELS]
     if not date:
         return {"ok": True, "from": fc, "to": tc, "date": "",
                 "links": [{"key": p, "name": cn, "url": "", "ok": False}
-                          for p, cn in _A.PLATFORM_CN.items()] + _apps}
+                          for p, cn in _A.PLATFORM_CN.items()]}
     links = []
     for p, cn in _A.PLATFORM_CN.items():
         url = _view_url(rr, str(date or ""), p)
         links.append({"key": p, "name": cn, "url": url, "ok": bool(url)})
     return {"ok": True, "from": fc, "to": tc, "date": str(date or ""),
-            "links": links + _apps}
+            "links": links}
 
 
 def _srx_calendar_raw(frm, to, date, days=14, axis="both"):
@@ -5193,7 +4611,7 @@ def _srx_calendar_raw(frm, to, date, days=14, axis="both"):
     - observation：近 N 个采集日的最低观测价（原 _daily_minima 轴）
     前端明确标注两条轴，禁止把采集日当出发日、也不按日因子重算价格。
     """
-    from datetime import datetime as _dt, date as _date, timedelta as _td
+    from datetime import datetime as _dt, timedelta as _td
     fc, _fn = _probe_city_code(frm)
     tc, _tn = _probe_city_code(to)
     try:
@@ -5268,24 +4686,12 @@ def _srx_calendar_raw(frm, to, date, days=14, axis="both"):
 _WATCH_LOCK = threading.RLock()
 _WATCH_CACHE = {}
 _WATCH_CACHE_TTL = 30.0
-# 关注航班可选渠道 = 5 家浏览器 + 已注册的 App 渠道。
-#
-# 这个元组是 `_watch_channels()` 的**硬白名单**：不在里面的渠道会被
-# 静默丢弃（既不报错也不提示），于是「把智行 App 加进关注航班」会
-# 填得进去、存不下来。用户要求新渠道接入每个角落，关注台是点名面
-# 之一，故从 `crawlers.APP_CHANNELS` 派生而不是写死 5 家。
 def _watch_plats() -> tuple:
     base = ["qunar", "ctrip", "tuniu", "fliggy", "tongcheng"]
-    try:
-        from crawlers import APP_CHANNELS as _apps
-        base += [p for p in _apps if p not in base]
-    except Exception:
-        pass
     return tuple(base)
 
 
 _WATCH_PLATS = _watch_plats()
-_DEMO_WATCH_PATH = None
 
 
 _CAL_CACHE = {"key": None, "at": 0.0, "val": None}
@@ -5307,8 +4713,6 @@ def _srx_calendar(frm, to, date, days=14, axis="both"):
         return val
 
 def _watch_path():
-    if _DEMO_WATCH_PATH:
-        return _DEMO_WATCH_PATH
     db = _anchored(((_State.cfg or {}).get("output") or {}).get(
         "db_path"), "data/prices.db")
     return os.path.join(os.path.dirname(db) or ".", "flight_watch.json")
@@ -5332,10 +4736,6 @@ def _watch_read():
                 continue
             if not (it.get("id") and it.get("flightKey")):
                 continue
-            # r977：旧记录的 channels 是「浏览器五家」出厂默认，App 渠道
-            # 接入后这些记录仍只存 5 家，关注台覆盖分母永远 /5。无
-            # channelsRev 的历史行按出厂默认迁移到全渠道（一次性；之后
-            # 用户主动取消 App 会带 channelsRev=2 保存，不再被重新加回）。
             if not it.get("channelsRev"):
                 it["channels"] = _watch_channels(it.get("channels"), migrate=True)
                 it["channelsRev"] = 2
@@ -5370,12 +4770,6 @@ def _watch_channels(value, allowed=None, migrate=False):
         base = list(_WATCH_PLATS)
     if not isinstance(value, list):
         return list(base)
-    if migrate:
-        _browser = [p for p in _WATCH_PLATS if not str(p).startswith("app_")]
-        _picked = [str(p or "").strip() for p in value]
-        if (len(_browser) < len(_WATCH_PLATS) and len(_picked) == len(_browser)
-                and set(_picked) == set(_browser)):
-            return list(_WATCH_PLATS)
     out = []
     for p in value:
         p = str(p or "").strip()
@@ -5796,8 +5190,6 @@ def _watch_apply(user, body):
             entry = _watch_entry(body.get("watch") or {}, user=user)
             old = next((x for x in items if x.get("id") == entry["id"]), None)
             if old:
-                # add 语义=新建；同身份静默 upsert 会覆盖目标/渠道/提醒，
-                # 用户看不到任何提示。改为明确冲突，编辑走 update。
                 raise ValueError("该航班已在关注清单（%s）；请直接编辑或先移除"
                                  % (old.get("code") or entry.get("code") or ""))
             if len(items) >= 100:
@@ -6338,11 +5730,11 @@ def _user_state(u):
         "datetime('now', 'localtime', ?) "
         "ORDER BY id DESC", ("-%d minutes" % _win,)).fetchall()
     conn.close()
-    flights, latest, seen = [], "", set()
+    flights, seen = [], set()
     plat_min = {}
-    # 停用航线不进 routesArr/日历（日报 _chart_routes
-    # 已滤对齐）：生产 cfg 路线是 dict（enabled:false 滤）、demo 是
-    # Route 对象（无 enabled 字段，getattr 兜底不误杀）
+    # 停用航线不进 routesArr/日历（与日报已滤对齐）：cfg 路线是 dict（enabled:false 滤），
+    # 已滤对齐）：cfg 路线是 dict（enabled:false 滤），Route 对象无 enabled
+    # 字段（getattr 兜底不误杀）
     def _enabled(r):
         if isinstance(r, dict):
             return r.get("enabled") is not False
@@ -6501,7 +5893,7 @@ def _user_state(u):
         qd = float(rq.get("alert_direct", 0) or 0)
         return bool(qd and eff <= qd)
     # 近期明细补位：当轮缺明细的平台用近 6h 成功明细——与推送链同款
-    # 逐航线×日期补齐（曾只补 routes[0] 首日期：多日期/多航线时钉钉
+    # 逐航线×日期补齐（曾只补 routes[0] 首日期：多日期/多航线时消费端
     # 明细有该渠道补位价而控制台没有）
     from core.flightnorm import dep_mismatch as _dmm
     try:
@@ -6647,7 +6039,7 @@ def _user_state(u):
                and price <= thv)
         from core.flightnorm import (cabin_text as _ct, cabin_clean as _cc,
                                      cabin_class as _ccl, normalize as _fnorm)
-        _fnorm(f, f.get("depDate", ""))  # 幂等兜底：demo 等未过汇聚点的路径
+        _fnorm(f, f.get("depDate", ""))  # 幂等兜底：未过汇聚点的路径
         # 真实舱位单源：cabinT 是「舱名·折扣·机型·行李」描述串，不能当
         # 舱位列消费（qunar H5 无舱名时该串只剩机型/折扣，明细「舱位」
         # 曾显示「空客320(中)·10折」）。cabin 只保留舱名/舱系，脏词
@@ -6894,7 +6286,7 @@ def _user_state(u):
         _o["rowKey"] = _srx_row_key(_o)
         _o["flightKey"] = _srx_flight_key(_o)
         _o["rawKey"] = _srx_raw_key(_o)
-    # 同班比价离群旗标下发：与钉钉/总表图同一 Alerter._outlier
+    # 同班比价离群旗标下发：与消费端/总表图同一 Alerter._outlier
     # 口径（最高>2×最低 或 组内舱位大类>1）。前端本地曾只判 2×——跨舱位
     # ≤2× 时 webui 显示「可省」而推送显示「差」，同屏两语言。组级属性
     # 挂组内每行（指纹与前端 fp 同构：日期/时刻/中转/跨天/经停）
@@ -7142,7 +6534,7 @@ def _user_state(u):
         _latest0 = None
         try:
             _mp0 = _multicity_payload(segments_key=_key0, limit=1,
-                                      demo=bool(DEMO["on"]), db_path=db)
+                                      db_path=db)
             if _mp0.get("items"):
                 _row0 = _mp0["items"][0]
                 _latest0 = {
@@ -7215,11 +6607,6 @@ def _user_state(u):
         "history": {"direct": h_d, "transfer": h_t},
         "routesArr": routes_arr,
         "platAge": plat_age,
-        # 本用户勾选的采集渠道（r805）。此前这份载荷里根本没这个键，
-        # 配置页的 `(u.platforms||[])` 恒为空 → **7 个 chip 里只有前端
-        # 自己兜底的那几家亮着，两个 App 永远显示未勾选**，用户勾了
-        # 也看不出变化（保存其实生效，只是回显丢了）。
-        # `u` 是 dict 不是对象：用 getattr 会恒取 None（r805 实测拿到 []）。
         "platforms": list((u.get("platforms")
                            if isinstance(u, dict) else
                            getattr(u, "platforms", None))
@@ -7228,7 +6615,7 @@ def _user_state(u):
         # 不再拿全局最低价配 routes[0] 的线（跨航线虚报）。
         # 补位 stale 行不参与（与推送链「达标只认当轮实时数据」同口径，
         # alerter fresh_d/fresh_t 同式）——否则渠道限流时控制台 pill 🚨
-        # 而钉钉不推，同问题两条链路结论相反
+        # 而消费端不推，同问题两条链路结论相反
         "hit": any(f["qual"] and not f["stale"] and not f.get("isCal")
                    for f in out),
         "roundUpdated": max([f.get("fetchedAt") or "" for f in out
@@ -7241,12 +6628,6 @@ _STATE_CACHE = {"sig": None, "payload": None, "body": None,
 _STATE_LOCK = threading.RLock()   # 可重入——同锁快照读取嵌套调 _latest_state
 _STATE_BUILDING = {"on": False}
 
-# ---- /api/state SWR 快照的磁盘副本 ----
-# 冷启动首建分支是**同步**等待（见 _latest_state）：真机全量重算即便
-# 从 222s 收到 ~26s，服务刚起时首个控制台请求仍要干等。把上一轮已
-# 发布的快照落盘、首个请求时恢复，用户首屏立即拿到上次数据，后台再
-# 按现行签名重建换新——stale-while-revalidate 的磁盘版，语义与内存
-# 态一字不差（sig 对不上就自然落到既有 SWR 路径）。
 _STATE_DISK_ONCE = {"on": False}      # 恢复只在首个请求做一次
 _STATE_CACHE_TTL = 48 * 3600          # 超过则丢弃（不展示数天前价格）
 _STATE_CACHE_MAGIC = b"TKMSTATE1\n"
@@ -7258,17 +6639,8 @@ _STATE_SCHEMA = "probe-r365-1"
 def _state_cache_path():
     """快照文件路径（与库同目录、随库隔离）。不可解析返回 None。
 
-    与 DB 同名加后缀：demo 模式的临时库天然落到系统临时目录，不污染
-    仓库（跨次复用由版本/签名双守卫兜住，陈旧快照不会误展示）。
-
-    demo 态恒 None（读写同断一处收口）：demo 的 _State.version 恒
-    "demo"，跨版本守卫（meta.ver != 当前版）在 demo 永真；demo 临时
-    库路径/内容恒定 → sig 恒匹配。双守卫同时失效，旧代码时代的快照
-    会永久顶替当前结构（r321 实证：临时目录快照 body 缺 r320 新增
-    city 键，demo/审计/烘焙的 /api/state 全部被冻结在旧结构）。demo
-    响应构建毫秒级，快照零收益。"""
-    if str(_State.version or "") == "demo":
-        return None
+    与 DB 同名加后缀（跨次复用由版本/签名双守卫兜住，陈旧快照不会
+    误展示；r321 实证：快照一旦冻结就永久顶替当前结构）。"""
     try:
         db = _anchored(((_State.cfg or {}).get("output") or {}).get("db_path"),
                        "data/prices.db")
@@ -7411,7 +6783,7 @@ def _build_state(sig):
            # r1739：静默窗内 `next_run` 指的那一轮会被跳过，页头只说
            # 「下轮 05:04」就是假承诺。把窗口一并下发，界面照它改口。
            "quiet": _quiet_view(),
-           "demo": bool(DEMO["on"]),
+
            # 页脚「本地服务」实际监听地址（热切换/自定义 host 下页脚
            # 口径随实况；服务未起时留空）
            "svc": (("%s:%d" % _State.srv.server_address)
@@ -7484,8 +6856,8 @@ def _latest_state():
         _state_rebuild_async()
         return _STATE_CACHE["payload"]
     # 冷启动首建：单飞后台构建 + 锁外轮询等待。等待绝不可发生在锁内：
-    # 构建线程的发布段需要这把锁，持锁等待=互等死锁（CI uitest
-    # 实锤：demo 首请求永挂）。此处已在无锁区（snap 端两段式，见下）
+    # 构建线程的发布段需要这把锁，持锁等待=互等死锁（实锤）。
+    # 此处已在无锁区（snap 端两段式，见下）
     _state_rebuild_async()
     deadline = time.time() + 300
     while _STATE_BUILDING["on"] and time.time() < deadline:
@@ -7515,16 +6887,15 @@ def _latest_state_snap():
         # 下一轮时间独立于票价缓存：空扫描/失败扫描未写库时，旧时间
         # 会一直命中相同 ETag，前端到点后永久显示「扫描中」。只更新
         # 轻量调度字段和响应三元组，不为此重算整份航班历史。
-        if not DEMO["on"]:
-            next_run = _next_run()
-            payload = _STATE_CACHE.get("payload") or {}
-            if payload.get("next_run") != next_run:
-                payload = dict(payload, next_run=next_run)
-                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                _STATE_CACHE.update(
-                    payload=payload, body=body,
-                    etag='"%s"' % hashlib.md5(body).hexdigest(),
-                    gz=gzip.compress(body, 6))
+        next_run = _next_run()
+        payload = _STATE_CACHE.get("payload") or {}
+        if payload.get("next_run") != next_run:
+            payload = dict(payload, next_run=next_run)
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            _STATE_CACHE.update(
+                payload=payload, body=body,
+                etag='"%s"' % hashlib.md5(body).hexdigest(),
+                gz=gzip.compress(body, 6))
         if body is None:
             body = json.dumps(_STATE_CACHE["payload"],
                               ensure_ascii=False).encode("utf-8")
@@ -7533,8 +6904,8 @@ def _latest_state_snap():
 
 
 def _preview_payload(user_idx: int) -> dict:
-    """钉钉推送预览：从 DB 最新一轮还原 (route, sections)，
-    调 _digest_payload 纯构建（不发送/不拨号/不传图床）。"""
+    """消费端推送预览：从 DB 最新一轮还原 (route, sections)，
+    调 _digest_payload 纯构建（不发送）。"""
     import types
     from core.models import FlightPrice, Route
     st = _State
@@ -7562,8 +6933,6 @@ def _preview_payload(user_idx: int) -> dict:
             (r["from_city"], r["to_city"], r["depart_date"]), []).append(r)
     a = Alerter(st.logger, notifier=None,
                 storage=types.SimpleNamespace(db_path=db), digest=True,
-                at_mobile=str(((u.get("notifier") or {}).get("dingtalk")
-                               or {}).get("at_mobile", "")),
                 user=u.get("name", ""),
                 platforms=u.get("platforms") or None)
     built = []
@@ -7597,18 +6966,8 @@ def _preview_payload(user_idx: int) -> dict:
                     built.append((route, secs))
     if not built:
         return {"ok": False, "err": "本轮数据为空"}
-    # with_charts=False：预览无本轮走势图 URL，整段跳过走势块——
-    # 缺图分支曾恒出假警告误导用户（词面已中性化「缺失」）；
-    # with_tables=False 同理在 desp 尾补占位注——预览≠实发的结构性
-    # 差异不标注，构建参考读者会误以为实发也无表
-    p = a._digest_payload(built, fresh=True, with_tables=False,
-                          with_charts=False)
-    return {"ok": True, "title": p["title"],
-            # @ 前插单源（审校 P3-4）：预览注曾直拼 desp 尾落在 @ 段
-            # 之后，「@ 恒为消息末行」不变量在预览器破例；
-            # _append_before_at 同时承担前导段落分隔（@ 段不与引用行粘连）
-            "desp": _append_before_at(
-                p["desp"], "> （预览态无明细总表图，实发附整表PNG）"),
+    p = a._digest_payload(built, fresh=True)
+    return {"ok": True, "title": p["title"], "desp": p["desp"],
             "hits": len(p["hits"]), "user": u.get("name", "")}
 
 
@@ -7622,10 +6981,7 @@ def _cookie_states() -> dict:
     cfg = _effective_crawler_config()
     out = {}
     now = time.time()
-    # 渠道集合从注册表派生（r710）：写死五家会让 App 渠道的「会话将过期」
-    # 提示永远缺失，而 App 同样是必须登录的。
-    from crawlers import APP_CHANNELS as _APP_PLATS
-    _plats = ("ctrip", "qunar", "fliggy", "tongcheng", "tuniu") + tuple(_APP_PLATS)
+    _plats = tuple(PLATFORMS)
     for p in _plats:
         try:
             c = REGISTRY[p](cfg, _State.logger)
@@ -7668,8 +7024,7 @@ def _attach_diag_slots(out: dict) -> None:
 
     飞猪 PC/H5 两套 cookie，诊断卡只写「登录态失效」+「打开登录」时，
     用户会去核错那一端。这里把失效端与目标槽位挂到卡片上。
-    单独成函数是为了让演示路径也能用，而不必走 _health_decorate 的
-    PriceStorage 分支（那会把 demo 的 /api/health 拖到 25s 以上）。
+    单独成函数是为了不必走 _health_decorate 的 PriceStorage 分支。
     """
     try:
         _lv = _login_state_view() or {}
@@ -7699,148 +7054,23 @@ def _attach_diag_slots(out: dict) -> None:
         pass
 
 
-def _demo_paths_from_rounds(rounds):
-    """演示载荷的分通路账：只用轮次里已有的字段聚合，不编造数据。
-
-    演示的 /api/health 走的是轻路径（不能进 _health_decorate，那里会开
-    PriceStorage 把接口挂死），于是 j.paths 永远是空的，分域小标与分通路
-    行在演示里从不出现——「健康只有厂商一个数」在演示环境尤其明显。
-    健康卡与节流面板必须读同一份聚合，否则同一页会一边显示分通路、
-    一边写「按轮判定」自相矛盾。
-    """
-    try:
-        rounds = rounds or []
-        if not rounds:
-            return {}
-        agg = {}
-        for r in rounds:
-            for p, c in (r.get("plats") or {}).items():
-                # qdet/qcal 是「查询级」拆分（一行轮次 ≈ 一次查询），
-                # 与生产 path_stats 同名同义；缺了它节流行会写出
-                # 「查询 93% · 明细 0 / 日历 0」自相矛盾的一串。
-                a = agg.setdefault(p, {"att": 0, "ok": 0, "det": 0, "cal": 0,
-                                       "part": 0, "fail": 0, "qdet": 0,
-                                       "qcal": 0})
-                s = str(c.get("s") or "")
-                det, cal = int(c.get("detail") or 0), int(c.get("cal") or 0)
-                # 维护轮既不算成功也不算失败（与健康徽标「维护轮不计分母」
-                # 同口径），否则飞猪会出现查询 15% 而同通路 100% 的打架。
-                if s == "maint":
-                    continue
-                if det > 0:
-                    a["qdet"] += 1
-                elif cal > 0:
-                    a["qcal"] += 1
-                a["att"] += 1
-                if s == "ok":
-                    a["ok"] += 1
-                    if det > 0:
-                        a["det"] += 1
-                    elif cal > 0:
-                        a["cal"] += 1
-                elif s == "part":
-                    a["part"] += 1
-                else:
-                    a["fail"] += 1
-                # 通路维度：失败轮也算该渠道的尝试——否则通路率的分母只剩
-                # 成功轮，会写出「明细 100%」而同一行徽标是 93%（实测），
-                # 两个数字打架。通路名取自「出数形态」，失败轮沿用该渠道
-                # 已知的那条通路；一条都没有时不臆造通路（避免「无出数 0%」）。
-                if det > 0:
-                    course = "明细"
-                elif cal > 0:
-                    course = "日历"
-                else:
-                    course = a.get("_course") or ""
-                    if not course:
-                        continue
-                a["_course"] = a.get("_course") or course
-                node = a.setdefault("paths", {}).setdefault(
-                    course, {"attempts": 0, "ok": 0, "detail_ok": 0, "calendar_ok": 0})
-                node["attempts"] += 1
-                if s in ("ok", "part") and (det > 0 or cal > 0):
-                    node["ok"] += 1
-                    node["detail_ok"] += 1 if det > 0 else 0
-                    node["calendar_ok"] += 1 if cal > 0 else 0
-        paths = {}
-        for p, a in agg.items():
-            if not a["att"]:
-                continue
-            pp = {}
-            for name, nd in (a.get("paths") or {}).items():
-                if not nd["attempts"]:
-                    continue
-                pp[name] = dict(nd, rate=round(nd["ok"] / nd["attempts"], 4))
-            if not pp:
-                continue
-            paths[p] = {"paths": pp, "retired": [],
-                        "query_attempts": a["att"],
-                        "query_ok": a["ok"],
-                        "query_detail_ok": a["qdet"],
-                        "query_calendar_only": a["qcal"],
-                        "query_rate": round(a["ok"] / a["att"], 4)}
-        return paths
-    except Exception:
-        return {}
 
 
-def _attach_demo_paths(out: dict) -> None:
-    """把分通路账挂到演示 /api/health 载荷上（与 /api/paths 同源）。"""
-    # r538：演示态必须让**卡片自己**说明数据来源。原先只有页头那行
-    # 「DEMO · 合成健康」带标识，诊断卡仍逐张写「最近一轮正常」——
-    # 与真实环境一模一样的措辞，用户读作「补位数据很奇怪」。
-    # 演示走的是轻路径（不经 _health_decorate），故标志在这里落。
-    out["demo"] = True
-    for _c in out.get("diag") or []:
-        if isinstance(_c, dict) and _c.get("label"):
-            _c["label"] = "演示 · " + str(_c["label"])
-    try:
-        paths = _demo_paths_from_rounds(out.get("rounds") or [])
-        if paths:
-            out["paths"] = paths
-    except Exception:
-        pass
 
 
-def _demo_health_payload() -> dict:
-    """演示 /api/health 的完整轻量载荷（诊断卡 + 分通路 + 渠道全集）。
-
-    静态烘焙与在线 demo 共用。**不含** `_attach_diag_slots`：那一步读
-    本机真实登录态，公开演示站不能把访客自己的登录状态烘进 HTML。
-    """
-    from core.demo import demo_health
-    from core.health_diag import classify_round
-    out = demo_health()
-    rounds = out.get("rounds") or []
-    plats = (rounds[-1].get("plats") if rounds else {}) or {}
-    out["diag"] = classify_round(plats, all_plats=tuple(plats))
-    out["diag_at"] = rounds[-1].get("ts", "") if rounds else ""
-    _attach_demo_paths(out)
-    out["enabled_platforms"] = _enabled_platforms()
-    return out
 
 
 def _diag_platforms(seen_plats=None) -> tuple:
-    """诊断卡要覆盖的渠道：默认 5 家浏览器渠道 + 用户启用的 App 渠道。
-
-    只并入**用户 platforms 里配了的** App 渠道（或本轮真跑过的）：
-    没启用的人不该看到一张「本轮未扫描」的空卡。
-    """
+    """诊断卡覆盖的渠道：五家浏览器渠道，外加本轮真跑过或用户配了的。"""
     from core.health_diag import PLATFORMS
     out = list(PLATFORMS)
-    try:
-        from crawlers import APP_CHANNELS
-    except Exception:
-        APP_CHANNELS = ()
-    enabled = set(seen_plats or [])
-    try:
-        for u in (_State.users or []):
-            enabled |= set(u.get("platforms") or [])
-    except Exception:
-        pass
-    for p in APP_CHANNELS:
-        if p in enabled and p not in out:
+    for p in (seen_plats or []):
+        if p not in out:
             out.append(p)
+    for u in (_State.users or []):
+        for p in (u.get("platforms") or []):
+            if p not in out:
+                out.append(p)
     return tuple(out)
 
 
@@ -7849,15 +7079,6 @@ def _health_decorate(out: dict) -> dict:
     from core.health_diag import classify_round
     rounds = out.get("rounds") or []
     plats = (rounds[-1].get("plats") if rounds else {}) or {}
-    # 诊断卡只覆盖默认 5 家浏览器渠道；用户启用的 App 渠道（智行 App）
-    # 跑过也永远不出卡——「看得见的渠道才能干预」，于是它连自检入口
-    # 都没有。把「用户实际启用的渠道」并进去：没启用的不会多出空卡。
-    # r977：诊断卡必须覆盖**与同屏健康行/节流行相同的渠道集合**。
-    # 旧实现只取最近一轮的 plats：最后一轮若只跑了浏览器五家，App 渠道
-    # 就会从诊断卡里整块消失，而下方健康行/节流行仍有它——同屏三张表
-    # 三个渠道集合，用户读作「渠道能力只覆盖了一部分」。
-    # 近 24h stats 里出现过的渠道都并入（含 App），再由 _diag_platforms
-    # 补上用户启用但还没跑过的渠道。
     _plats = list(plats)
     try:
         for _p, _st in (out.get("stats") or {}).items():
@@ -7867,11 +7088,6 @@ def _health_decorate(out: dict) -> dict:
                 _plats.append(_p)
     except Exception:
         pass
-    # 登录证据必须喂给诊断器：此前只传 cookie，`lg` 恒空，App 渠道的
-    # 「登录态失效」就被归成「抓取失败（原因待核对）」（现场 2026-11-01：
-    # 去哪儿 App 卡显示抓取失败，而账本每轮都是 app-login/login）。
-    # 本函数在 _health_state 调用栈内：读 _login_state_view 会再调
-    # _health_state → 递归（实测 /api/health 直接挂死 >60s）。必须置重入标志。
     _prev_in = _IN_HEALTH_DECORATE
     _prev_tid = getattr(_IN_HEALTH_DECORATE_TID, "ident", None)
     _IN_HEALTH_DECORATE = True
@@ -7889,20 +7105,6 @@ def _health_decorate(out: dict) -> dict:
                 pass
         else:
             _IN_HEALTH_DECORATE_TID.ident = _prev_tid
-    try:
-        # 登录卡的 App「已保存会话」判定：查的必须是采集器**真的写进去**的
-        # 那个目录（唯一口径 + 启动级，见 `_ud_root_runtime()`）。原来自算
-        # 一遍 → 装了 `TM_USER_DATA_DIR` 时永远判「未保存」（r1063 T10 复核）。
-        _udir = _ud_root_runtime()
-        from crawlers import APP_CHANNELS as _APPCH
-        for _p in _APPCH:
-            _login_ev[_p] = {
-                "needs_login": _app_login_expired(_p),
-                "saved": os.path.isfile(os.path.join(
-                    _udir, "android_snapshots", _p + ".tar.gz")),
-            }
-    except Exception:
-        pass
     out["diag"] = classify_round(plats, login=_login_ev,
                                  cookie=_cookie_states(),
                                  all_plats=_diag_platforms(_plats))
@@ -7955,15 +7157,7 @@ def _health_decorate(out: dict) -> dict:
                                   and _pp and _pp not in _plan)
     except Exception:
         pass
-    # r538：演示态必须让**卡片自己**说明数据来源。原先只有页头那行
-    # 「DEMO · 合成健康」带标识，诊断卡仍然逐张写「最近一轮正常」——
-    # 与真实环境的结论一模一样的措辞，用户读作「补位数据很奇怪」。
-    # 这里把 demo 标志与口径一并下发，前端据此改写状态词。
-    out["demo"] = bool(DEMO["on"])
-    if DEMO["on"]:
-        for _c in out["diag"] or []:
-            if isinstance(_c, dict) and _c.get("label"):
-                _c["label"] = "演示 " + str(_c["label"])
+
     # 诊断卡也要多会话维度（r430）。此处在 _health_state 调用栈内，
     # 必须置重入标志，否则 _login_state_view 再调 _health_state 会递归。
     # （global 已在本函数开头声明一次；重复声明在 3.11 会报
@@ -8107,33 +7301,6 @@ def _enabled_platforms():
     return out
 
 
-def _device_lock_view(cfg: dict) -> dict:
-    """设备锁持有者快照（r925 的观测面）：谁占着、多久、预算还剩多少。
-
-    只读模块级状态，不碰 adb；Android 关时直接返回 enabled=False。
-    2026-11-04 事故里「卡死 10 小时查不出是谁占着锁」，日志之外必须
-    在健康页也能一眼看到，否则同一个洞还会再踩。
-    """
-    and_cfg = (cfg or {}).get("android") if isinstance(cfg, dict) else None
-    enabled = bool((and_cfg or {}).get("enabled"))
-    out = {"enabled": enabled, "owner": "", "held_s": 0,
-           "budget_left": 0.0, "deadline_hits": 0, "unavailable": ""}
-    if not enabled:
-        return out
-    try:
-        from core.android.runtime import get_runtime
-        rt = get_runtime(cfg, getattr(_State, "logger", None))
-        st = rt.lock_state()
-        since = float(st.get("since") or 0)
-        out.update({
-            "owner": str(st.get("owner") or ""),
-            "held_s": int(max(0.0, time.time() - since)) if since > 0 else 0,
-            "budget_left": round(float(st.get("budget_left") or 0), 1),
-            "deadline_hits": int(st.get("deadline_hits") or 0),
-        })
-    except Exception as e:
-        out["unavailable"] = str(e)[:120]
-    return out
 
 
 def _health_state(hours: int = 24) -> dict:
@@ -8341,8 +7508,6 @@ def _radar_save_result(result: dict, source: str = "manual") -> int:
     if not user:
         return 0
     dates, status = _radar_ok_dates(result)
-    if DEMO["on"]:
-        status = "demo"
     st = PriceStorage(_radar_db_path())
     n = st.save_radar_snapshot(user, q, {**result, "dates": dates},
                                run_status=status)
@@ -8487,8 +7652,8 @@ def _radar_low_flights(frm, to, date, limit: int = 5) -> dict:
 
 def _push_channel_state(hours: int = 24, tail_bytes: int = 262_144) -> dict:
     """推送通道健康：读推送账本尾部按通道聚合（只读消费，发送链路
-    零触碰）。钉钉 -1 幽灵期邮件通道全绿时，主推送面在健康页不可见
-    （逐条 ⚠️ 仅推送记录弹窗）——通道级 ok 率/连败补齐盲区。
+    零触碰）。主通道报 -1 幽灵送达时，推送面在健康页不可见
+    （逐条 ⚠️ 仅推送记录强提醒）——通道级 ok 率/连败补齐盲区。
     账本路径与写入面同源（PUSH_HISTORY_FILE 重定向同轨）；fail_streak
     =最后一条成功之后的连续失败数（升序尾长）。"""
     import json as _json
@@ -8599,11 +7764,8 @@ def _log_tail(plat: str, ts: str) -> dict:
 
 
 class _Srv(ThreadingHTTPServer):
-    """Windows 禁用地址复用：SO_REUSEADDR 允许同端口双绑静默影身
-    （僵尸控制台持端口、新实例起在同端口却收不到连接——LESSONS 十.4
-    双实例坑的放大器）。POSIX 允许复用 TIME_WAIT 地址以支持立即重启，
-    仍拒绝绑定正在监听的端口。"""
-    allow_reuse_address = os.name != "nt"
+    """复用 TIME_WAIT 地址以支持立即重启；仍拒绝绑定正在监听的端口（双实例）"""
+    allow_reuse_address = True
     daemon_threads = True
 
     def handle_error(self, request, client_address):
@@ -8658,7 +7820,7 @@ class _Handler(BaseHTTPRequestHandler):
 
         规则：**只有带 body 才要求 application/json**。`fetch(path,
         {method:'POST'})` 不带 body 时浏览器自动补 `text/plain`，无条件 415
-        会把「立即扫描 / 打开文件夹 / 测试弹窗 / 重启 / 登录核验」这些
+        会把「立即扫描 / 打开文件夹 / 测试强提醒 / 重启 / 登录核验」这些
         无参按钮全打哑（实测 r672 端点普查里 13 个端点各 2 种形态全 415）。
         无 body 本就没有可解析载荷，CSRF 拿它也只能触发幂等动作；跨站
         请求仍由 Origin 闸门拦下，不靠 Content-Type 兜底。
@@ -8800,10 +7962,6 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/":
             body, etag, gz = _page_snap(_State.version)
-            # no-cache=每次导航必回源校验：升级重启后浏览器绝不拿旧
-            # 页 JS；ETag 让未变更代际直接 304（页面 gzip 后 → 0 字节）。
-            # 图标已外置 webui_assets/icons/（immutable 强缓存），页面
-            # gzip 是纯文本层收益（实测 2.58MB 原文 → 数百 KB）
             if etag and etag == self.headers.get("If-None-Match", "").strip():
                 self.send_response(304)
                 self.send_header("ETag", etag)
@@ -8828,7 +7986,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
         elif self.path.startswith("/notify/"):
-            # Windows 弹窗点击直达：单条达标详情（轻页，非控制台）
+            # 点通知直达：单条达标详情（轻页，非控制台）
             try:
                 import json as _j
                 import os as _os
@@ -8841,22 +7999,7 @@ class _Handler(BaseHTTPRequestHandler):
                     nid = ""
                 data = None
                 d = _anchored(None, "data/notify")
-                if DEMO["on"]:
-                    # desp 内「真达标/破线/擦边」为图例词面手抄样例——
-                    # 与 alerter._legend_line/_TIER_TABLE 同源词面，改版
-                    # 日须同轮同步（同步律；投影化因 desp 是静态演示
-                    # 文本、不引 Python 侧依赖）
-                    data = {"nid": "NDEMO",
-                            "title": "🚨 达标 上海→乌鲁木齐 09/25",
-                            "desp": "#### 🚨 已达标——可出手\n\n"
-                                    "> ⏱09:00 🎯真达标 🟩破线 🟨擦边 超线\n\n"
-                                    "[**🎯 直飞 ￥1468**](https://m.flight.qunar.com/ncs/page/flightlist?depCity=%E4%B8%8A%E6%B5%B7&arrCity=%E4%B9%8C%E9%B2%81%E6%9C%A8%E9%BD%90&goDate=2026-09-25&from=touch_index_search&child=0&baby=0&cabinType=0)"
-                                    "　线￥1600　低￥132\n\n"
-                                    "国航CA1295 21:10-02:35(+1天)\n\n"
-                                    "> 经济舱 · 经停乌鲁木齐\n\n"
-                                    "乌鲁木齐→上海 10/06 · 国航CA1295 21:10-02:35 +1天",
-                            "ts": "（演示数据）"}
-                elif nid:
+                if nid:
                     p = _os.path.join(_ROOT, "data", "notify", nid + ".json")
                     if _os.path.isfile(p):
                         with open(p, encoding="utf-8") as _nf:
@@ -8871,7 +8014,7 @@ class _Handler(BaseHTTPRequestHandler):
                                 break
                 if data is None:
                     data = {"title": "通知不存在或已过期",
-                            "desp": "详情仅保留最近 20 条，请从最新一条系统弹窗进入。",
+                            "desp": "详情仅保留最近 20 条，请从最新一条系统强提醒进入。",
                             "ts": ""}
                 payload = _j.dumps(data, ensure_ascii=False).replace(
                     "</", "<\\/")
@@ -8894,7 +8037,7 @@ class _Handler(BaseHTTPRequestHandler):
                     _h = int((_q.get("hours") or ["24"])[0])
                 except (TypeError, ValueError):
                     _h = 24
-                self._json(_paths_payload(_h, demo=DEMO["on"]))
+                self._json(_paths_payload(_h))
             except Exception as e:
                 self._json({"ok": False, "err": str(e)}, 500)
         elif self.path.startswith("/api/trace"):
@@ -8907,10 +8050,6 @@ class _Handler(BaseHTTPRequestHandler):
                     _lim = int((_q.get("limit") or ["8"])[0])
                 except (TypeError, ValueError):
                     _lim = 8
-                if DEMO["on"]:
-                    self._json({"ok": True, "platform": _plat, "rows": [],
-                                "demo": True})
-                    return
                 db = _anchored(((_State.cfg or {}).get("output") or {}).get(
                     "db_path"), "data/prices.db")
                 rows = []
@@ -8948,25 +8087,6 @@ class _Handler(BaseHTTPRequestHandler):
                             "rows": _ec.table()})
             except Exception as e:
                 self._json({"ok": False, "err": str(e)}, 500)
-        elif self.path.split("?")[0] == "/api/update/status":
-            # r1197：更新闭环的只读状态（页面据此显示版本/进度/备份数）。
-            try:
-                self._json(_update_status())
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)}, 500)
-        elif self.path.split("?")[0] == "/api/update/start":
-            try:
-                self._json(_update_start_async())
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)}, 500)
-        elif self.path.split("?")[0] == "/api/update/rollback":
-            try:
-                from core import update as _up
-                rep = _up.rollback()
-                rep["ok"] = bool(rep.get("ok"))
-                self._json(rep)
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)}, 500)
         elif self.path.split("?")[0] == "/api/three-rates":
             # r1183：三率一险（爬取率/效率/速度/风险）。数字只从 core.rates 出，
             # 那里与 core.baseline 共用同一份 SQL——页面不许自己再算一遍。
@@ -8975,36 +8095,30 @@ class _Handler(BaseHTTPRequestHandler):
                 from core import rates as _rt
                 _q3v = _q3(_u3(self.path).query)
                 _h3 = int((_q3v.get("hours") or ["12"])[0] or 12)
-                # r1421：演示实例没有真库，`snapshot()` 会返回空表——公开演示页
-                # 与 CI 的「三率一险」卡片就成了空壳（也让依赖"有行"的门禁在干净
-                # 环境必红）。演示态改走合成快照，并带 demo: True 标识。
-                if DEMO["on"]:
-                    self._json(_rt.demo_snapshot(hours=_h3))
-                else:
-                    _sn3 = _rt.snapshot(hours=_h3)
-                    # r1731：把「人工停手」一并下发。停手期间历史成功率照旧
-                    # 好看（窗口内是停手之前的样本），不标出来就会被当现状。
-                    try:
-                        import time as _ht3
-                        from core.policy import read_halt as _rh4
-                        _hn3 = _ht3.time()
-                        _hs3 = {}
-                        for _hp3 in set(list(_sn3.get("by_plat") or {})):
-                            _rc3 = (_rh4(_policy_engine(_hp3).base_dir)
-                                    or {}).get(_hp3) or {}
-                            try:
-                                _u3b = float(_rc3.get("until") or 0)
-                            except (TypeError, ValueError):
-                                _u3b = 0.0
-                            if _u3b > _hn3:
-                                _hs3[_hp3] = {
-                                    "left_s": int(_u3b - _hn3),
-                                    "note": str(_rc3.get("note") or ""),
-                                }
-                        _sn3["halts"] = _hs3
-                    except Exception:
-                        _sn3["halts"] = {}
-                    self._json(_sn3)
+                _sn3 = _rt.snapshot(hours=_h3)
+                # r1731：把「人工停手」一并下发。停手期间历史成功率照旧
+                # 好看（窗口内是停手之前的样本），不标出来就会被当现状。
+                try:
+                    import time as _ht3
+                    from core.policy import read_halt as _rh4
+                    _hn3 = _ht3.time()
+                    _hs3 = {}
+                    for _hp3 in set(list(_sn3.get("by_plat") or {})):
+                        _rc3 = (_rh4(_policy_engine(_hp3).base_dir)
+                                or {}).get(_hp3) or {}
+                        try:
+                            _u3b = float(_rc3.get("until") or 0)
+                        except (TypeError, ValueError):
+                            _u3b = 0.0
+                        if _u3b > _hn3:
+                            _hs3[_hp3] = {
+                                "left_s": int(_u3b - _hn3),
+                                "note": str(_rc3.get("note") or ""),
+                            }
+                    _sn3["halts"] = _hs3
+                except Exception:
+                    _sn3["halts"] = {}
+                self._json(_sn3)
             except Exception as e:
                 self._json({"ok": False, "err": str(e)}, 500)
         elif self.path.split("?")[0] == "/api/err-codes/explain":
@@ -9063,23 +8177,8 @@ class _Handler(BaseHTTPRequestHandler):
                                       if x.strip()]})
             except Exception as e:
                 self._json({"ok": False, "err": str(e)[:160]}, 500)
-        elif self.path.split("?")[0] == "/api/update/check":
-            # r1063 T251：检测更新（只读，6 小时缓存）。issue #15 里用户
-            # 直接问"更新要卸载重装吗" —— 说明这个能力一直缺失。
-            # r1063 T265：**必须容忍 `?force=1`**——只比裸路径会漏匹配，
-            # 前端拿到空响应，报 `Unexpected end of JSON input`（真机踩过）。
-            try:
-                from core import update as _upd
-                _q = str(getattr(self, "path", "") or "")
-                _force = "force=1" in _q
-                self._json(_upd.check(force=_force, timeout=6.0))
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)[:160]}, 500)
         elif self.path == "/api/pacing":
             try:
-                if DEMO["on"]:
-                    self._json(_demo_pacing_payload())
-                    return
                 pac = getattr(_State, "pacing", None)
                 if pac is None:
                     self._json({"ok": False,
@@ -9095,8 +8194,6 @@ class _Handler(BaseHTTPRequestHandler):
                     from core.policy import read_halt as _rh2
                     _hn = _ht.time()
                     _hch = data.setdefault("channels", {})
-                    # snapshot() 只含 7 条（有 breaker 记录的那些）；App 渠道
-                    # 常常不在里面，而它们的行照样要显示停手——所以按全渠道遍历。
                     for _hp in list(_ALL_PLATS):
                         _hrow = _hch.setdefault(_hp, {})
                         _rec2 = (_rh2(_policy_engine(_hp).base_dir)
@@ -9115,7 +8212,6 @@ class _Handler(BaseHTTPRequestHandler):
                 # 不再多发一次请求，避免卡片与建议对不上）。
                 try:
                     from core.advise import top_from_pacing as _tfp
-                    from core.advise import weak_paths as _wp
                     data["advice_top"] = _tfp(data)
                     # 注意：weak_paths 不在这里算——`channels[].paths` 是下面
                     # "与路径账合并"之后才有的，此处为空（r1063 T198 实测）。
@@ -9152,11 +8248,8 @@ class _Handler(BaseHTTPRequestHandler):
                                 "db_path"), "data/prices.db")
                         if os.path.isfile(_dbp2):
                             _pst = PriceStorage(_dbp2)
-                            # 干预成效必须覆盖**本次载荷里的每个渠道**：
-                            # 写死浏览器五家时，App 渠道即使干预成功也拿不到
-                            # effect（面板上永远没有「上次干预」）。
                             _p0s = (set((data.get("channels") or {}).keys())
-                                    | set(_LOGIN_PLATS) | set(_APP_CHANNELS))
+                                    | set(_LOGIN_PLATS))
                             for _p0 in sorted(_p0s):
                                 _eff[_p0] = _pst.intervention_effect(_p0, 24)
                             # 干预成功率（r484）：按动作回答「按哪个钮真有用」。
@@ -9317,16 +8410,6 @@ class _Handler(BaseHTTPRequestHandler):
                         data["version"] = str(getattr(_m2, "__version__", ""))
                     except Exception:
                         data["version"] = ""
-                    # r1063 T251：有新版本/新构建才下发 update
-                    try:
-                        from core.update import check as _upd_check
-                        _u = _upd_check(timeout=3.0)
-                        if _u.get("ok") and _u.get("has_update"):
-                            data["update"] = {
-                                "latest": _u.get("latest"),
-                                "reason": _u.get("reason"),
-                                "url": _u.get("url"),
-                            }
                     except Exception:
                         pass
                 except Exception:
@@ -9389,57 +8472,31 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "err": str(e)}, 500)
         elif self.path == "/api/health":
             try:
-                if DEMO["on"]:
-                    out = _demo_health_payload()
-                    # 只有在线 demo 才补真实槽位；静态烘焙不读本机登录态。
-                    global _IN_HEALTH_DECORATE
-                    _prevd = _IN_HEALTH_DECORATE
-                    _prevd_tid = getattr(_IN_HEALTH_DECORATE_TID, "ident", None)
-                    _IN_HEALTH_DECORATE = True
-                    _IN_HEALTH_DECORATE_TID.ident = threading.get_ident()
-                    try:
-                        _attach_diag_slots(out)
-                    finally:
-                        _IN_HEALTH_DECORATE = _prevd
-                        if _prevd_tid is None:
-                            try:
-                                del _IN_HEALTH_DECORATE_TID.ident
-                            except AttributeError:
-                                pass
-                        else:
-                            _IN_HEALTH_DECORATE_TID.ident = _prevd_tid
-                    out["device_lock"] = _device_lock_view({})
-                    self._json(out)
-                else:
-                    _hp = _health_state()
-                    # 健康卡空态的「停摆」判断（r517）：`rounds` 为空时前端
-                    # 分不出「从未采集」和「采集停了」，会一律写
-                    # 「完成一轮采集后会出现时间线」——而节流行此时可能已经
-                    # 写着「采集停了」。补一个整库最近采集时刻给它。
-                    try:
-                        _hdb = _anchored(
-                            ((_State.cfg or {}).get("output") or {}).get(
-                                "db_path"), "data/prices.db")
-                        if os.path.isfile(_hdb):
-                            with sqlite3.connect(_hdb) as _hc:
-                                _hr = _hc.execute(
-                                    "SELECT MAX(fetched_at) FROM fetch_paths"
-                                ).fetchone()
-                            _hp["last_seen_at"] = str(
-                                (_hr or [""])[0] or "")
-                        else:
-                            _hp["last_seen_at"] = ""
-                    except Exception:
+                _hp = _health_state()
+                # 健康卡空态的「停摆」判断（r517）：`rounds` 为空时前端
+                # 分不出「从未采集」和「采集停了」，会一律写
+                # 「完成一轮采集后会出现时间线」——而节流行此时可能已经
+                # 写着「采集停了」。补一个整库最近采集时刻给它。
+                try:
+                    _hdb = _anchored(
+                        ((_State.cfg or {}).get("output") or {}).get(
+                            "db_path"), "data/prices.db")
+                    if os.path.isfile(_hdb):
+                        with sqlite3.connect(_hdb) as _hc:
+                            _hr = _hc.execute(
+                                "SELECT MAX(fetched_at) FROM fetch_paths"
+                            ).fetchone()
+                        _hp["last_seen_at"] = str(
+                            (_hr or [""])[0] or "")
+                    else:
                         _hp["last_seen_at"] = ""
-                    _hp["enabled_platforms"] = _enabled_platforms()
-                    _hp["device_lock"] = _device_lock_view(_State.cfg or {})
-                    self._json(_hp)
+                except Exception:
+                    _hp["last_seen_at"] = ""
+                _hp["enabled_platforms"] = _enabled_platforms()
+                self._json(_hp)
             except Exception as e:
                 self._json({"err": str(e)}, 500)
         elif self.path == "/api/channel-dims":
-            # 能力矩阵只在 core/channels.py 里声明，界面和
-            # 测试都读不到——「App 对齐 PC/H5 每个维度」
-            # 就无从核实。只读不写：无侧作用。
             try:
                 from core.channels import channel_dims_payload
                 self._json(channel_dims_payload())
@@ -9462,68 +8519,29 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "err": str(e)}, 500)
         elif self.path == "/api/pulse":
             try:
-                if DEMO["on"]:
-                    from core.demo import demo_pulse
-                    self._json(demo_pulse())
-                else:
-                    from core.pulse import PULSE
-                    _pv = PULSE.view()
-                    # r1716：静默窗要摆在页面上。01:00–07:00 期间不采集，
-                    # 页面若只说「最后更新 3 小时前」，没人分得清是静默还是坏了。
-                    try:
-                        _pac2 = getattr(_State, "pacing", None)
-                        if _pac2 is not None:
-                            _pc2 = getattr(_pac2, "cfg", {}) or {}
-                            _pv["quiet"] = {
-                                "start": str(_pc2.get("scan_quiet_start")
-                                             or ""),
-                                "end": str(_pc2.get("scan_quiet_end") or ""),
-                                "active": bool(_pac2.quiet_now()),
-                                "left_s": int(_pac2.seconds_until_quiet_end()
-                                               or 0),
-                            }
-                    except Exception:
-                        pass
-                    self._json(_pv)
+                from core.pulse import PULSE
+                _pv = PULSE.view()
+                # r1716：静默窗要摆在页面上。01:00–07:00 期间不采集，
+                # 页面若只说「最后更新 3 小时前」，没人分得清是静默还是坏了。
+                try:
+                    _pac2 = getattr(_State, "pacing", None)
+                    if _pac2 is not None:
+                        _pc2 = getattr(_pac2, "cfg", {}) or {}
+                        _pv["quiet"] = {
+                            "start": str(_pc2.get("scan_quiet_start")
+                                         or ""),
+                            "end": str(_pc2.get("scan_quiet_end") or ""),
+                            "active": bool(_pac2.quiet_now()),
+                            "left_s": int(_pac2.seconds_until_quiet_end()
+                                           or 0),
+                        }
+                except Exception:
+                    pass
+                self._json(_pv)
             except Exception as e:
                 self._json({"ok": False, "err": str(e)}, 500)
         elif self.path == "/api/pushlog":
             try:
-                if DEMO["on"]:
-                    # 样例与现役推送格式同步（#### 标题/四档图例「真达标」/
-                    # 🎯-低-差口径、撤超线仪表条后行1=差价百分比）；旧
-                    # 🟦超线 图例样例曾误导预览（随仪
-                    # 表条撤除一并下架）
-                    self._json({"ok": True, "items": [
-                        {"ts": "2026-09-10 09:00:02", "ok": True,
-                         "ch": "dingtalk",
-                         "title": "🚨 达标！乌→上 10/04 直飞￥1580｜另监控 乌→上 10/05",
-                         "desp": "#### 🚨 已达标——可出手\n\n"
-                                 "> ⏱09:00 🎯真达标 🟩破线 🟨擦边 超线\n\n"
-                                 "#### ✈️ 上海→乌鲁木齐 10/04\n\n"
-                                 "[**🎯 直飞 ￥1580**](https://example.com)"
-                                 "　线￥1600　低￥20·1%\n\n"
-                                 "国航CA1295 21:10-02:35(+1天)\n\n"
-                                 "> 经济舱 · 行李直挂\n\n"
-                                 "> 💡 直飞 真达标 低￥20，建议出手\n\n"
-                                 "> 📉 近7天 直飞 ↓3%"},
-                        {"ts": "2026-09-10 08:45:03", "ok": True,
-                         "ch": "email",
-                         "title": "❌ 全部未达标｜最近 上→乌 09/25 直飞差￥570｜另监控 上→乌 09/26",
-                         "desp": "#### ❌ 1 条航线 2 个日期全部未达标\n\n"
-                                 "直飞 ￥2470　线￥1900　差￥570（30%）\n\n"},
-                        {"ts": "2026-09-10 08:30:00", "ok": False,
-                         "ch": "dingtalk",
-                         "errcode": -1,
-                         "title": "❌ 全部未达标｜上→乌 09/25",
-                         "desp": "#### ❌ 1 条航线全部未达标\n\n"},
-                        {"ts": "2026-09-10 08:15:00", "ok": False,
-                         "ch": "dingtalk",
-                         "errcode": -2,
-                         "title": "❌ 全部未达标｜上→乌 09/25",
-                         "desp": "#### ❌ 1 条航线全部未达标\n\n"},
-                    ]})
-                    return
                 import os as _os
                 items = []
                 p = _anchored(None, "logs/push_history.jsonl")
@@ -9576,9 +8594,6 @@ class _Handler(BaseHTTPRequestHandler):
                 if self.command == "GET":
                     self._json({"ok": True, "user": user,
                                 "config": st.radar_alert_config(user)})
-                    return
-                if DEMO["on"]:
-                    self._json({"ok": False, "err": "演示模式不保存提醒配置"}, 400)
                     return
                 if not self._json_body_ok():
                     return
@@ -9637,43 +8652,11 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "err": str(e)}, 400)
         elif self.path == "/api/login-state":
             try:
-                if DEMO["on"]:
-                    # 演示模式也必须给出 6 个会话槽位：登录卡与健康卡的
-                    # 「会话维度」都按 slots 渲染，只给 plats 会静默回落到
-                    # 旧的「按厂商一行」结构，把飞猪 PC/H5 双端藏掉。
-                    _demo_slots = {}
-                    for _k in LOGIN_SLOT_ORDER:
-                        _m = LOGIN_SLOTS[_k]
-                        _demo_slots[_k] = {
-                            "slot": _k, "plat": _m["plat"],
-                            "surface": _m["surface"],
-                            "surface_label": _m["surface_label"],
-                            "name": _m["name"], "account": _m["account"],
-                            "requirement": _m["requirement"],
-                            "profile": _m["profile"],
-                            "login_url": _m["login_url"],
-                            "saved": False, "saved_at": 0, "active": False,
-                            "saving": False, "status": "missing", "pending": False,
-                            "needs_login": False, "health_need_login": False,
-                            "stale": False, "error": "", "detail": "",
-                            "verified_at": "", "page_ok": False,
-                            "session_verified": False, "detail_ok": False,
-                        }
-                    self._json({"ok": True, "demo": True,
-                                "plats": {
-                                    p: {"saved": False, "active": False,
-                                        "stale": False, "pending": False}
-                                    for p in _LOGIN_PLATS},
-                                "slots": _demo_slots})
-                else:
-                    self._json(_login_state_view())
+                self._json(_login_state_view())
             except Exception as e:
                 self._json({"ok": False, "err": str(e)}, 500)
         elif self.path == "/api/channel/selfcheck":
             try:
-                if DEMO["on"]:
-                    self._json({"ok": False, "err": "演示模式不生成真实诊断证据"}, 400)
-                    return
                 if not self._json_body_ok():
                     return
                 _origin = self.headers.get("Origin") or ""
@@ -9704,26 +8687,8 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 from urllib.parse import urlparse, parse_qs
                 q = parse_qs(urlparse(self.path).query)
-                if DEMO["on"]:
-                    # 合成日志必须回放被点击格子的同一轮次/渠道：旧实现
-                    # 写死 09-09 14:00 + qunar，点 10-21 17:41 的携程格
-                    # 也会显示另一天另一渠道的日志（轮次身份失真）。
-                    from datetime import datetime as _dt, timedelta as _td
-                    _p = q.get("plat", [""])[0] or "qunar"
-                    _ts = q.get("ts", [""])[0] or _dt.now().strftime("%Y-%m-%d %H:%M")
-                    try:
-                        _t0 = _dt.strptime(_ts, "%Y-%m-%d %H:%M")
-                    except ValueError:
-                        _t0 = _dt.now()
-                    _f = "%Y-%m-%d %H:%M:%S"
-                    self._json({"ok": True, "lines": [
-                        _t0.strftime(_f) + " [INFO] ticket-monitor: ===== 开始一轮扫描（1 用户 / 3 航线） =====",
-                        (_t0 + _td(seconds=17)).strftime(_f) + " [INFO] ticket-monitor: [" + _p + "] 示例采集完成：直飞 44 / 中转 26，最低价 ￥1850（DEMO 合成）",
-                        (_t0 + _td(seconds=45)).strftime(_f) + " [INFO] ticket-monitor: ===== 本轮扫描结束 =====",
-                    ], "plat": _p, "ts": _ts, "demo": True})
-                else:
-                    self._json(_log_tail(q.get("plat", [""])[0],
-                                         q.get("ts", [""])[0]))
+                self._json(_log_tail(q.get("plat", [""])[0],
+                                     q.get("ts", [""])[0]))
             except Exception as e:
                 self._json({"ok": False, "err": str(e)}, 500)
         elif self.path.startswith("/api/srx/links"):
@@ -9799,37 +8764,6 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "err": str(e)}, 400)
             except Exception as e:
                 self._json({"ok": False, "err": str(e)}, 500)
-        elif self.path.startswith("/api/app-login"):
-            # App 渠道登录（r604）：帧是二进制 PNG，不能走 _json。
-            # 复用 login_api 的路由分发，保持与测试同一套实现。
-            try:
-                from urllib.parse import urlparse as _up, parse_qs as _pq
-                from core.android import login_api as _la
-                _u = _up(self.path)
-                _q = _pq(_u.query)
-                _r = _la.dispatch(_app_login_registry(), "GET", _u.path,
-                                  _q, None, _app_login_ctx())
-                if isinstance(_r, tuple) and len(_r) == 3 and \
-                        isinstance(_r[0], bytes):
-                    _body, _code, _hdr = _r
-                    if not _body:
-                        self.send_response(_code)
-                        for _k, _v in _hdr.items():
-                            self.send_header(_k, _v)
-                        self.send_header("Content-Length", "0")
-                        self.end_headers()
-                    else:
-                        self.send_response(_code)
-                        for _k, _v in _hdr.items():
-                            self.send_header(_k, _v)
-                        self.send_header("Content-Length", str(len(_body)))
-                        self.end_headers()
-                        self.wfile.write(_body)
-                else:
-                    _obj, _code = _r
-                    self._json(_obj, _code)
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)}, 500)
         elif self.path.startswith("/api/srx/calendar"):
             # 双轴日历：出发日真实落库 vs 采集日观测，禁止互换
             try:
@@ -9874,7 +8808,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "err": str(e)}, 400)
         elif self.path == "/api/specials":
             # 特价雷达（r320）：最近核实的特价（special_deals 留痕，
-            # 与推送正交）。demo 态同表（demo 库同 SCHEMA）自然空榜。
+            # 与推送正交）。
             try:
                 import sqlite3 as _sq
                 import yaml as _y
@@ -9900,18 +8834,11 @@ class _Handler(BaseHTTPRequestHandler):
                         _r.get("src"), _r.get("from_city"),
                         _r.get("to_city"), _r.get("depart_date"),
                         _r.get("ret_date") or "")
-                    # 源 id ≠ 渠道 id：tuniucal 是途牛渠道，其余 App 源就是
-                    # 渠道 id。直接回填 src 会让 tuniucal 在行首变成无图标
-                    # 裸 id（审计 P2）。
                     _r["plat"] = {
                         "tuniu": "tuniu", "tuniucal": "tuniu",
                         "ctrip": "ctrip", "ctripbd": "ctrip",
                         "fliggy": "fliggy", "qunar": "qunar",
                         "tongcheng": "tongcheng",
-                        "app_qunar": "app_qunar",
-                        "app_zhixing": "app_zhixing",
-                        "app_ctrip": "app_ctrip",
-                        "app_tongcheng": "app_tongcheng",
                     }.get(str(_r.get("src") or ""),
                           str(_r.get("src") or ""))
                 self._json({"ok": True, "deals": rows,
@@ -9933,7 +8860,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "err": str(e)}, 500)
         elif self.path.startswith("/api/path-check"):
             # 路径目标预检（r342 迁移可视化）：只读元数据，不创建目录、
-            # 不写文件；生产/演示同端点（GET 无副作用，不受 demo 只读门）
+            # 不写文件（GET 无副作用）
             try:
                 from urllib.parse import urlparse, parse_qs
                 q = parse_qs(urlparse(self.path).query)
@@ -9942,11 +8869,9 @@ class _Handler(BaseHTTPRequestHandler):
                 if kind not in _STORAGE_SPECS:
                     self._json({"ok": False, "err": "未知存储项"})
                     return
-                meta = _demo_neutral_path(
-                    _path_meta(kind, raw, _State.cfg or {}))
-                cur = _demo_neutral_path(_path_meta(
-                    kind, _storage_raw(_State.cfg or {}, kind),
-                    _State.cfg or {}))
+                meta = _path_meta(kind, raw, _State.cfg or {})
+                cur = _path_meta(kind, _storage_raw(_State.cfg or {}, kind),
+                    _State.cfg or {})
                 meta["current_abs"] = cur.get("abs")
                 # 「当前配置里填的是**字面值**」与「它的实际生效目录」并列下发
                 # （r1063 T10 复核）：迁移预案里的 `from` 必须是生效目录
@@ -9967,9 +8892,8 @@ class _Handler(BaseHTTPRequestHandler):
                     for _ok in _STORAGE_SPECS:
                         if _ok == kind:
                             continue
-                        _om = _demo_neutral_path(_path_meta(
-                            _ok, _storage_raw(_State.cfg or {}, _ok),
-                            _State.cfg or {}))
+                        _om = _path_meta(_ok, _storage_raw(_State.cfg or {}, _ok),
+                            _State.cfg or {})
                         if _om.get("abs") and _om.get("abs") == meta.get("abs"):
                             valid, warn = False, (
                                 "与「%s」路径相同，请换一个位置"
@@ -10011,29 +8935,14 @@ class _Handler(BaseHTTPRequestHandler):
                         "will_move": bool(cur.get("exists"))
                         and not meta.get("exists"),
                         "conflict": bool(meta.get("exists"))}
-                    _demo_neutral_path(meta["migration"])
                 self._json(meta)
             except Exception as e:
                 self._json({"ok": False, "err": str(e)}, 500)
         elif self.path == "/api/config":
             try:
-                if DEMO["on"]:
-                    # 演示模式不回读真实 config.yaml（webhook/secret 不落页面）。
-                    # 航线/日期复用演示数据单源（core.demo.demo_routes 滚动
-                    # 日期）——日期硬编码曾与演示数据脱节，配置页航线摘要
-                    # 与监控/走势/明细各视图互相矛盾且随时间越来越旧；
-                    # globals.port 随实际 --port（_State.cfg 由 demo_cfg 写入）
-                    self._json(_demo_config_payload())
-                    return
                 import yaml as _y
                 with open(_State.config_path, encoding="utf-8") as _yf:
                     cfg = _y.safe_load(_yf)
-                # 物化生效值：win_toast 缺省即开启——补写显式布尔，让配置页
-                # 勾选态与 config.yaml 都反映真实状态（所见即所存）
-                for u0 in (cfg.get("users") or []):
-                    n0 = u0.get("notifier") or {}
-                    n0["win_toast"] = bool(n0.get("win_toast", True))
-                    u0["notifier"] = n0
                 from wizard import CITY
                 self._json({"users": cfg.get("users") or [],
                             "city": CITY,
@@ -10166,10 +9075,6 @@ class _Handler(BaseHTTPRequestHandler):
                                 "cadence": dict(
                                     (cfg.get("crawler") or {}).get(
                                         "cadence") or {}),
-                                # Android 真机通道（r603）：此后端已真读
-                                # （core/android/config.py），但配置页
-                                # 一个控件都没有——用户只能改文件。
-                                "android": dict(cfg.get("android") or {}),
                                 "run_on_start": bool(
                                     (cfg.get("schedule") or {}).get(
                                         "run_on_start", True)),
@@ -10220,12 +9125,6 @@ class _Handler(BaseHTTPRequestHandler):
                                     ((cfg.get("crawler") or {}).get(
                                         "captcha") or {}).get(
                                             "ocr_scale", 3.0) or 3.0),
-                                "align_display": bool(
-                                    (((cfg.get("android") or {}).get(
-                                        "identity") or {}).get(
-                                            "align_display", True))),
-                                "spoof_abi": (((cfg.get("android") or {}).get(
-                                    "identity") or {}).get("spoof_abi")),
                                 "browser_channel": str(
                                     (cfg.get("crawler") or {}).get(
                                         "browser_channel", "") or ""),
@@ -10317,7 +9216,7 @@ class _Handler(BaseHTTPRequestHandler):
                             # 运行时身份（根目录/配置文件绝对路径/PID）
                             "storage": _storage_view(cfg),
                             "restart": _restart_view(cfg),
-                            "runtime": _runtime_view(demo=False)})
+                            "runtime": _runtime_view()})
             except Exception as e:
                 self._json({"err": str(e)}, 500)
         else:
@@ -10326,8 +9225,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
 
     def do_POST(self):
-        # HTTP/1.1 keep-alive：先把请求体整体读掉，再交给路由。演示只读
-        # / 参数错误等早退分支若不读体，残留 JSON 会被当成下一请求行
+        # HTTP/1.1 keep-alive：先把请求体整体读掉，再交给路由。参数错误等
+        # 早退分支若不读体，残留 JSON 会被当成下一请求行
         # （实测 501 Unsupported method '{"provider":...}GET'）。
         try:
             _n = int(self.headers.get("Content-Length", 0) or 0)
@@ -10344,10 +9243,6 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _do_POST(self):
         st = _State
-        if DEMO["on"] and self.path != "/api/preview":
-            self._json({"ok": False, "demo": True,
-                        "err": "演示模式只读——下载源码或 zip 即可真跑"}, 403)
-            return
         # r671：写接口统一跨站闸门。原先只有 /api/app-login 做了
         # Origin 同源校验，/api/config 与 /api/restart 谁都能调——而
         # README 教用户为了手机访问把 web.host 改成 0.0.0.0，那一刻同一
@@ -10356,20 +9251,16 @@ class _Handler(BaseHTTPRequestHandler):
         # 并真落盘，/api/restart 回 200 并真重启。
         #
         # 放在最前面：新增写接口自动继承，不必逐个记得加。GET 不受影响
-        # （只读页面与 /api/state 轮询照常），演示模式已在上面短路。
+        # （只读页面与 /api/state 轮询照常）。
         # 判定只认「带 Origin 且与 Host 不同源」——命令行 curl / 脚本
         # 不带 Origin，仍可正常调用（本机运维需要）。
         #
         # Content-Type 只在**带 body** 时要求 JSON（r671b）：`fetch(path,
         # {method:'POST'})` 不带 body 时浏览器会自动补
         # `Content-Type: text/plain`，按「非 JSON 一律 415」会把
-        # 「打开文件夹 / 测试弹窗 / 立即扫描 / 重启」这些无参按钮全部
+        # 「打开文件夹 / 测试强提醒 / 立即扫描 / 重启」这些无参按钮全部
         # 打哑（实测同源调用直接 415）。无 body 的请求本来也没有可解析
         # 的载荷，CSRF 拿它也只能触发幂等动作。
-        try:
-            _len1 = int(self.headers.get("Content-Length", 0) or 0)
-        except (TypeError, ValueError):
-            _len1 = 0
         # 唯一判据源：带 body 才要求 JSON（见 _json_body_ok）。
         if not self._json_body_ok():
             return
@@ -10631,104 +9522,6 @@ class _Handler(BaseHTTPRequestHandler):
                     # 而故障表现是「这一家全红」，最难归因回配置笔误。
                     if isinstance(glb.get("proxy_map"), dict):
                         _crw["proxy_map"] = _proxy_map_clean(glb["proxy_map"])
-                    # Android 真机通道（r603）：字段范围与 core/android/config.py
-                    # 的钳制逐项一致，避免界面能填出后端会悄悄改掉的值。
-                    if isinstance(glb.get("android"), dict):
-                        _and = glb["android"]
-                        _a0 = dict(cfg.get("android") or {})
-                        if _and.get("enabled") is not None:
-                            _a0["enabled"] = bool(_and["enabled"])
-                        if _and.get("provider") is not None:
-                            _a0["provider"] = (str(_and["provider"]).strip()
-                                               or "mumu")[:40]
-                        if _and.get("install_dir") is not None:
-                            _a0["install_dir"] = str(
-                                _and["install_dir"]).strip()[:400]
-                        for _ak, _alo, _ahi, _ad in (
-                                ("vm_index", 0, 64, 0),
-                                ("boot_timeout_s", 10, 600, 180),
-                                ("action_timeout_s", 5, 900, 60),
-                                ("fetch_budget_s", 0, 3600, 540)):
-                            if _and.get(_ak) is not None:
-                                try:
-                                    _av = int(_and[_ak])
-                                except (TypeError, ValueError):
-                                    _av = _ad
-                                _a0[_ak] = max(_alo, min(_ahi, _av))
-                        if _and.get("snapshot") is not None:
-                            _a0["snapshot"] = bool(_and["snapshot"])
-                        # r958：设备身份/痕迹隐藏/前台复用（嵌套键，逐项钳制）
-                        _aid = _and.get("identity")
-                        if isinstance(_aid, dict):
-                            _id0 = dict(_a0.get("identity") or {})
-                            if _aid.get("enabled") is not None:
-                                _id0["enabled"] = bool(_aid["enabled"])
-                            if "use_root" in _aid:
-                                _ur = _aid.get("use_root")
-                                _id0["use_root"] = (
-                                    None if _ur is None else bool(_ur))
-                            if _aid.get("reboot") is not None:
-                                _rb = str(_aid["reboot"]).strip().lower()
-                                _id0["reboot"] = (
-                                    _rb if _rb in ("zygote", "full", "none")
-                                    else "zygote")
-                            if _aid.get("force") is not None:
-                                _id0["force"] = bool(_aid["force"])
-                            _a0["identity"] = _id0
-                        _ast = _and.get("stealth")
-                        if isinstance(_ast, dict):
-                            _st0 = dict(_a0.get("stealth") or {})
-                            for _sk in ("enabled", "hide_dev_options"):
-                                if _ast.get(_sk) is not None:
-                                    _st0[_sk] = bool(_ast[_sk])
-                            _a0["stealth"] = _st0
-                        if _and.get("keep_app_alive") is not None:
-                            _a0["keep_app_alive"] = bool(
-                                _and["keep_app_alive"])
-                        # vendor 段与文件里已有的 brand/model/…合并，只落
-                        # apply：整体覆盖会把用户手写在 yaml 的官方键冲掉。
-                        _avd = _and.get("vendor")
-                        if isinstance(_avd, dict):
-                            _v0 = dict(_a0.get("vendor") or {})
-                            if _avd.get("apply") is not None:
-                                _v0["apply"] = bool(_avd["apply"])
-                            _a0["vendor"] = _v0
-                        # 模拟定位（r601 补齐）：纬/经度控件写回，保留用户
-                        # 手写在 yaml 的 name/alt/enabled，只更新给出的坐标。
-                        _ag = _and.get("geo")
-                        if isinstance(_ag, dict):
-                            _g0 = dict(_a0.get("geo") or {})
-                            for _gk, _glo, _ghi in (("lat", -90.0, 90.0),
-                                                    ("lon", -180.0, 180.0),
-                                                    ("alt", -1000.0, 10000.0)):
-                                if _ag.get(_gk) is None:
-                                    continue
-                                try:
-                                    _gv = float(_ag[_gk])
-                                except (TypeError, ValueError):
-                                    continue
-                                _g0[_gk] = max(_glo, min(_ghi, _gv))
-                            if _ag.get("name") is not None:
-                                _g0["name"] = str(_ag["name"]).strip()[:80]
-                            _a0["geo"] = _g0
-                        cfg["android"] = _a0
-                    if glb.get("align_display") is not None or "spoof_abi" in glb:
-                        _a2 = dict(cfg.get("android") or {})
-                        _id2 = dict(_a2.get("identity") or {})
-                        if glb.get("align_display") is not None:
-                            _id2["align_display"] = bool(glb["align_display"])
-                        if "spoof_abi" in glb:
-                            _sa = glb.get("spoof_abi")
-                            _sat = str(_sa).strip().lower()
-                            if _sa is None or _sa is False or _sat in (
-                                    "", "false", "none"):
-                                _id2["spoof_abi"] = None
-                            elif _sat == "auto":
-                                _id2["spoof_abi"] = "auto"
-                            elif _sat == "true":
-                                _id2["spoof_abi"] = True
-                        _a2["identity"] = _id2
-                        cfg["android"] = _a2
                     if glb.get("debug") is not None:
                         _crw["debug"] = bool(glb["debug"])
                     if glb.get("stealth") is not None:
@@ -10841,17 +9634,7 @@ class _Handler(BaseHTTPRequestHandler):
                             0, min(30, _nd2))
                     if isinstance(glb.get("cadence"), dict):
                         _cad0 = _crw2.setdefault("cadence", {})
-                        # 白名单必须含 App 渠道：界面已经能为「智行 App」
-                        # 生成节奏控件，若这里只放行 5 家浏览器渠道，
-                        # 用户填的值会被静默丢弃——能填、不生效、不报错。
-                        try:
-                            from core.channels import (
-                                APP_CHANNELS as _APPCH,
-                                BROWSER_CHANNELS as _BRCH)
-                            _cad_ok = set(_BRCH) | set(_APPCH)
-                        except Exception:
-                            _cad_ok = {"qunar", "fliggy", "ctrip",
-                                       "tongcheng", "tuniu"}
+                        _cad_ok = set(PLATFORMS)
                         for _cp, _cv in glb["cadence"].items():
                             if _cp not in _cad_ok:
                                 continue
@@ -10930,11 +9713,6 @@ class _Handler(BaseHTTPRequestHandler):
                             raise ValueError(
                                 "这些策略参数没写进去（取值转不过声明类型）：%s"
                                 % "、".join(_bad[:4]))
-                    # win_toast 缺省即开启——保存时落显式布尔进 config.yaml
-                    for u0 in (cfg["users"] or []):
-                        n0 = u0.get("notifier") or {}
-                        n0["win_toast"] = bool(n0.get("win_toast", True))
-                        u0["notifier"] = n0
                     with open(st.config_path, "w", encoding="utf-8") as f:
                         _y.safe_dump(cfg, f, allow_unicode=True,
                                      sort_keys=False, width=100)
@@ -10993,8 +9771,6 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 if not _file:
                     os.makedirs(_tgt, exist_ok=True)
-                if sys.platform == "win32":
-                    os.startfile(_tgt)
                 elif sys.platform == "darwin":
                     subprocess.Popen(["open", _tgt],
                                      stdout=subprocess.DEVNULL,
@@ -11032,86 +9808,11 @@ class _Handler(BaseHTTPRequestHandler):
                            else [os.path.abspath(sys.argv[0])])
                 cmd = [sys.executable] + _script + _args \
                     + ["--restart-delay", "3"]
-                kw = {"cwd": _ROOT}
-                if os.name == "nt":
-                    kw["creationflags"] = (
-                        getattr(subprocess, "DETACHED_PROCESS", 0)
-                        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-                subprocess.Popen(cmd, **kw)
+                subprocess.Popen(cmd, cwd=_ROOT, close_fds=True)
                 st.logger.warning("[web] 收到重启指令，新实例已拉起，"
                                   "本进程 1s 后退出：%s", cmd)
                 threading.Timer(1.0, lambda: os._exit(0)).start()
                 self._json({"ok": True})
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)}, 500)
-        elif self.path == "/api/test-push":
-            try:
-                length = int(self.headers.get("Content-Length", 0))
-                body = json.loads(self.rfile.read(length).decode("utf-8"))
-                from core.notifier import DingTalkNotifier
-                n = DingTalkNotifier(
-                    webhook=body.get("webhook", ""),
-                    logger=st.logger,
-                    secret=body.get("secret", ""))
-                now = __import__('datetime').datetime.now().strftime('%H:%M:%S')
-                # 带版本号：群里能直接核对当前运行版本（僵尸实例鉴别）
-                ver = str(getattr(__import__("__main__"),
-                                 "__version__", "") or "")
-                extra = (f"\n\n当前运行版本 v{ver} ｜ ⏰ {now}" if ver
-                         else f"\n\n⏰ {now}")
-                ok = n.send(
-                    "✅ 机票监控｜测试推送",
-                    # #### 纪律（# 级大标题喧宾夺主）+ 正文行 ≤40 半角
-                    # （22 全角行手机窄屏折行断点不受控）
-                    "#### ✅ 测试推送成功\n\n该钉钉机器人配置可用。\n\n"
-                    "监控警报将发送到此群。" + extra)
-                self._json({"ok": bool(ok),
-                                            "err": None if ok else (
-                                                (getattr(n, "last_errcode", None)
-                                                 and ("errcode=%s（自定义关键词/加签/IP 白名单不符为高频因）"
-                                                      % n.last_errcode))
-                                                or "发送失败（详见服务日志）")})   # test-push 失败详情透传（通道审计 P2-3）
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)}, 500)
-        elif self.path == "/api/test-toast":
-            # Windows 本机弹窗通路测试（达标强提醒链路，点击可直达详情）
-            try:
-                from core.notifier import WindowsToastNotifier
-                now = __import__('datetime').datetime.now().strftime('%H:%M:%S')
-                ver = str(getattr(__import__("__main__"),
-                                 "__version__", "") or "")
-                host = self.headers.get("Host") or "127.0.0.1:8765"
-                n = WindowsToastNotifier(st.logger)
-                ok = n.send(
-                    "🔔 弹窗测试——通路正常",
-                    ("版本 v%s ｜ ⏰ %s\n收到即代表达标弹窗可用，"
-                     "点击本弹窗验证直达" % (ver or "?", now)),
-                    launch="http://%s/" % host)
-                self._json({"ok": bool(ok),
-                            "err": "" if ok else "本机不支持（需 Windows）"})
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)}, 500)
-        elif self.path == "/api/test-ntfy":
-            try:
-                length = int(self.headers.get("Content-Length", 0))
-                body = json.loads(self.rfile.read(length) or b"{}")
-                topic = (body.get("topic") or "").strip()
-                if not topic:
-                    self._json({"ok": False, "err": "请先填写主题"})
-                    return
-                from core.notifier import NtfyNotifier
-                now = __import__('datetime').datetime.now().strftime('%H:%M:%S')
-                ver = str(getattr(__import__("__main__"),
-                                 "__version__", "") or "")
-                n = NtfyNotifier(topic=topic, logger=st.logger,
-                                 priority=int(body.get("priority") or 5))
-                ok = n.send("🔔 ntfy 测试——通路正常",
-                            ("版本 v%s ｜ ⏰ %s\n收到即代表达标强提醒链路可用"
-                             % (ver or "?", now)))
-                self._json({"ok": bool(ok),
-                            "err": None if ok else (
-                                getattr(n, "last_err", None)
-                                or "发送失败（详见服务日志）")})   # test-ntfy：失败详情透传（通道审计 P2-2/P2-3，前端 ❌ 词面可行动）
             except Exception as e:
                 self._json({"ok": False, "err": str(e)}, 500)
         elif self.path == "/api/test-bark":
@@ -11139,220 +9840,9 @@ class _Handler(BaseHTTPRequestHandler):
                                 or "发送失败（详见服务日志）")})   # test-bark：失败详情透传（通道审计 P2-2）
             except Exception as e:
                 self._json({"ok": False, "err": str(e)}, 500)
-        elif self.path == "/api/test-email":
-            # 邮件通路测试：直调 EmailNotifier 用表单当前值
-            # 真实发信——SMTP 授权码对错只有真发才知道（同图床/ntfy
-            # 「测试必须如实报告通路死活」纪律）；正文即 HTML 正式形态
-            try:
-                length = int(self.headers.get("Content-Length", 0))
-                body = json.loads(self.rfile.read(length) or b"{}")
-                if not ((body.get("user") or "").strip()
-                        and (body.get("password") or "").strip()):
-                    self._json({"ok": False,
-                                "err": "请先填写发件账号和授权码"})
-                    return
-                if not (body.get("to") or "").strip():
-                    self._json({"ok": False, "err": "请先填写收件邮箱"})
-                    return
-                from core.notifier import EmailNotifier
-                now = __import__('datetime').datetime.now().strftime(
-                    '%H:%M:%S')
-                ver = str(getattr(__import__("__main__"),
-                                 "__version__", "") or "")
-                # 测试邮件 = 正式形态（整套快照）：snapshot_base
-                # 指向本控制台，渲染失败自动降级轻壳（通路优先于形态）
-                host = self.headers.get("Host") or "127.0.0.1:8765"
-                n = EmailNotifier(
-                    host=str(body.get("host") or ""),
-                    port=int(body.get("port") or 465),
-                    user=str(body.get("user") or ""),
-                    password=str(body.get("password") or ""),
-                    to=str(body.get("to") or ""),
-                    logger=st.logger,
-                    snapshot_base="http://%s/" % host)
-                # 整段走 % 格式化，正文里的字面 % 必须写成 %%
-                # （issue #18：「100% 同视觉」漏转义曾让测试邮件 100% 发不出去）
-                desp = ("#### 📸 测试邮件——通路正常（控制台整页截图）\n\n"
-                        "正文即正式推送形态：控制台整页截图直嵌，KPI/走势/"
-                        "明细与网页 100%% 同视觉。\n\n"
-                        "> 版本 v%s ｜ ⏰ %s\n\n"
-                        "- 截图渲染失败自动降级纯文字轻壳，通路不受影响"
-                        % (ver or "?", now))
-                ok = n.send("✅ 机票监控｜邮件通路测试", desp,
-                            # launch 与主路径同律（回环
-                            # base_url 异机必死链，按钮/页脚指引两态联动）；
-                            # snapshot_base 回环合法（快照服务端本机渲染）
-                            launch=_test_email_launch())
-                self._json({"ok": bool(ok),
-                            "err": (getattr(n, "last_err", "")
-                                    or "发送失败（详见监控日志）")})
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)}, 500)
-        elif self.path == "/api/test-imghost":
-            # 图床通路测试（P1-1）：直调所选床上传函数，绕开
-            # upload_chart 的 provider 路由——freeimage 连败记忆会静默
-            # 跳档，走 upload_chart 测试会假绿；测试必须如实报告所选床
-            # 死活（死亡/退避期返回 None 如实报败）
-            try:
-                length = int(self.headers.get("Content-Length", 0))
-                body = json.loads(self.rfile.read(length) or b"{}")
-                provider = (body.get("provider") or "").strip().lower()
-                token = (body.get("token") or "").strip()
-                if provider not in ("freeimage", "ghimg", "smms"):
-                    self._json({"ok": False, "err": "未知图床服务"})
-                    return
-                if provider == "smms" and not token:
-                    self._json({"ok": False, "err": "请先填写 sm.ms Token"})
-                    return
-                if provider == "ghimg" and (
-                        not (body.get("repo") or "").strip() or not token):
-                    self._json({"ok": False,
-                                "err": "请先填写 GitHub 图库仓库与 Token"})
-                    return
-                import base64 as _b64
-                import tempfile as _tf
-                from report import upload_freeimage, upload_smms
-                _png = _tf.NamedTemporaryFile(suffix=".png", delete=False)
-                try:
-                    # 1×1 透明 PNG 内存图：测通路不产图
-                    _png.write(_b64.b64decode(
-                        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
-                        "AAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="))
-                    _png.close()
-                    # 独立捕获 logger：不碰服务主 logger，失败时捞出图床
-                    # 响应摘要随 err 回显（upload_smms 失败只回 None）
-                    tlog = logging.getLogger("webui.imghost-test")
-                    tlog.propagate = False
-                    tlog.setLevel(logging.WARNING)
-                    _buf = []
 
-                    class _Cap(logging.Handler):
-                        def emit(self, record):
-                            _buf.append(record.getMessage())
 
-                    _h = _Cap()
-                    tlog.addHandler(_h)
-                    try:
-                        if provider == "freeimage":
-                            # 连败退避跳档/端点死亡均返回 None：端点
-                            # 拿不到 URL 即报败（日志经 _Cap 随附）
-                            url = upload_freeimage(_png.name, tlog)
-                        elif provider == "ghimg":
-                            from report import upload_ghimg
-                            url = upload_ghimg(_png.name, {
-                                "repo": (body.get("repo") or "").strip(),
-                                "token": token,
-                                "proxy": (body.get("proxy") or "").strip()},
-                                tlog)
-                        else:
-                            url = upload_smms(_png.name, token, tlog)
-                    finally:
-                        tlog.removeHandler(_h)
-                    if url:
-                        self._json({"ok": True, "url": url})
-                    else:
-                        _detail = _buf[-1] if _buf else "上传失败（详见服务日志）"
-                        self._json({"ok": False, "err": _detail[:120]})
-                finally:
-                    try:
-                        os.remove(_png.name)
-                    except OSError:
-                        pass
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)}, 500)
-        elif self.path.startswith("/api/app-login"):
-            # App 渠道登录（r604）：与 /api/login 完全同一套安全边界
-            # ——Content-Type 必须是 json、Origin 必须同源、体积 ≤32KB。
-            try:
-                # r671b/r672：只有**带 body** 才要求 JSON。`fetch(path,
-                # {method:'POST'})` 不带 body 时浏览器自动补 text/plain，
-                # 无条件 415 会把这类同源按钮打哑（r672 端点普查实测
-                # /api/app-login* 五个端点各两个调用形态全 415）。无 body
-                # 本就没有可解析载荷，CSRF 也只能触发幂等动作。
-                if not self._json_body_ok():
-                    return
-                _origin = self.headers.get("Origin") or ""
-                if _origin:
-                    from urllib.parse import urlparse as _up0
-                    if (_up0(_origin).netloc or "") != (
-                            self.headers.get("Host") or ""):
-                        self._json({"ok": False,
-                                    "err": "跨站登录请求已拒绝"}, 403)
-                        return
-                from urllib.parse import urlparse as _up, parse_qs as _pq
-                from core.android import login_api as _la
-                _u = _up(self.path)
-                # 与 /api/login 同源：body 从 self.rfile 读（_do_POST 上方
-                # 已把原始字节塞回 rfile），体积上限 32KB 由 parse_body 守。
-                try:
-                    _n = int(self.headers.get("Content-Length", 0) or 0)
-                except (TypeError, ValueError):
-                    _n = 0
-                if _n > 32768:
-                    self._json({"ok": False, "err": "请求体过大"}, 413)
-                    return
-                _body = _la.parse_body(self.rfile.read(_n) if _n > 0 else b"")
-                _r = _la.dispatch(_app_login_registry(), "POST", _u.path,
-                                  _pq(_u.query), _body, _app_login_ctx())
-                # r1063 T175：开登录会话时**顺手叫停本轮**——否则用户要等
-                # 正在飞的那条航线跑完（最长 300s），面板上只能显示"等采集 N 秒"。
-                # 只对"建会话"这一步做；按钮点击/输入等高频调用不重复请求。
-                try:
-                    if (_u.path.rstrip("/") == "/api/app-login"
-                            and isinstance(_r[0], dict) and _r[0].get("ok")):
-                        from core import interrupt as _itr
-                        _itr.request(by="app-login")
-                        _State.logger.info(
-                            "[App登录] 已请求叫停本轮为登录让路（航线边界生效）")
-                except Exception:
-                    pass
-                _obj, _code = _r
-                # App 登录也要入干预账（r646）：网页登录成功会写 relogin，
-                # App 这条链路原先只在内存里结束——账本里查不到，节流面板
-                # 的「上次干预 44%→100%」永远不会以 App 重登为分界，干预
-                # 成功率也算不到它。scope 写动作本身，after 留给后台采集填。
-                try:
-                    if (_u.path.rstrip("/") == "/api/app-login/finish"
-                            and isinstance(_obj, dict) and _obj.get("ok")):
-                        from core.storage import PriceStorage as _PSa
-                        _plata = str((_body or {}).get("plat")
-                                     or (_pq(_u.query).get("plat") or [""])[0])
-                        if _plata:
-                            _PSa(_anchored(
-                                ((_State.cfg or {}).get("output") or {}).get(
-                                    "db_path"), "data/prices.db")
-                            ).save_intervention(
-                                _plata, "relogin", ok=True, scope=_plata,
-                                before="login_wall",
-                                note="App 内登录并导出快照（真机画面）")
-                            # r1063 T168：App登录成功后清墙——否则用户明明登成功了，
-                            # 面板与 early_skip 仍按旧墙判「需登录（N 分钟内不再重试）」。
-                            try:
-                                _cleared = _clear_login_wall_memo(_plata, _plata)
-                                _State.logger.info(
-                                    "[App登录] %s 已清登录墙记忆：%s", _plata,
-                                    "、".join(_cleared) or "无")
-                            except Exception:
-                                pass
-                            # 顺手后台复探一次（与浏览器登录一致：登完就验）
-                            try:
-                                _kick_login_probe(_plata)
-                            except Exception:
-                                pass
-                except Exception as _e:
-                    try:
-                        _State.logger.warning("[App登录] 干预入账失败：%s", _e)
-                    except Exception:
-                        pass
-                self._json(_obj, _code)
-            except ValueError as e:
-                self._json({"ok": False, "err": str(e)}, 413)
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)}, 500)
         elif self.path == "/api/special-radar":
-            if DEMO["on"]:
-                self._json({"ok": False, "err": "演示模式不发起真实特价查询"}, 400)
-                return
             try:
                 if not self._json_body_ok():
                     return
@@ -11504,9 +9994,6 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "err": str(e)}, 500)
         elif self.path == "/api/login-verify":
             try:
-                if DEMO["on"]:
-                    self._json({"ok": False, "err": "演示模式不核验真实会话"}, 400)
-                    return
                 if not self._json_body_ok():
                     return
                 _origin = self.headers.get("Origin") or ""
@@ -11532,9 +10019,6 @@ class _Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._json({"ok": False, "err": str(e)}, 500)
         elif self.path == "/api/probe/start":
-            if DEMO["on"]:
-                self._json({"ok": False, "err": "演示模式不发起真实外网探针"}, 400)
-                return
             try:
                 if not self._json_body_ok():
                     return
@@ -11686,9 +10170,6 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "err": str(e)}, 400)
         elif self.path == "/api/probe/search":
             # 主动探针：任意航线/日期并发真实渠道采集；不落库、不推送。
-            if DEMO["on"]:
-                self._json({"ok": False, "err": "演示模式不发起真实外网探针"}, 400)
-                return
             try:
                 if not self._json_body_ok():
                     return
@@ -11714,56 +10195,6 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "err": str(e)}, 409)
             except Exception as e:
                 self._json({"ok": False, "err": str(e)}, 500)
-        elif self.path in ("/api/update/start", "/api/update/rollback"):
-            # r1197：POST 侧补两个动作（GET 侧只有只读状态）。
-            # start = 后台下载+应用（带进度，见 /api/update/status）；
-            # rollback = 用最新备份把文件拷回去（语义在 core.update.rollback）。
-            try:
-                if self.path.endswith("/start"):
-                    self._json(_update_start_async())
-                else:
-                    # r1200：回滚会**覆盖代码文件**，必须显式确认 + 点名备份。
-                    # 事故记录：r1198 的探针直接 POST 了一个空 body，默认"用最新备份"
-                    # 把 996 个文件拷了回去（本机备份恰好等于当前工作树，未丢改动，
-                    # 但这个默认值本身就是一颗雷）。现在要点名 + confirm。
-                    from core import update as _up
-                    _body = {}
-                    try:
-                        _len = int(self.headers.get("Content-Length", 0) or 0)
-                        if 0 < _len <= 32768:
-                            _body = json.loads(self.rfile.read(_len) or b"{}")
-                    except Exception:
-                        _body = {}
-                    if not (isinstance(_body, dict) and _body.get("confirm")):
-                        self._json({
-                            "ok": False,
-                            "err": ("回滚会覆盖代码文件，必须显式确认："
-                                    "body 传 {\"confirm\": true, \"backup\": \"<名字>\"}"),
-                            "backups": [b["name"] for b in _up.list_backups()[:10]],
-                        }, 400)
-                        return
-                    self._json(_up.rollback(str(_body.get("backup") or "")))
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)[:200]}, 500)
-        elif self.path == "/api/update/apply":
-            # r1063 T254：浏览器一键升级（下载→备份→覆盖，失败回滚）。
-            # 升级**不会**覆盖 config.yaml / user_data（见 core.update.SKIP）。
-            try:
-                from core import update as _upd
-                _d = _upd.download()
-                if not _d.get("ok"):
-                    self._json({"ok": False,
-                                "err": _d.get("err") or "下载失败"})
-                else:
-                    _r = _upd.apply(_d.get("path") or "")
-                    if _r.get("ok"):
-                        _r["next"] = ("升级完成（%d 个文件，已备份到 %s）；"
-                                      "点「重启生效」或调用 /api/restart"
-                                      % (_r.get("files") or 0,
-                                         _r.get("backup") or ""))
-                    self._json(_r)
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)[:160]}, 500)
         elif self.path == "/api/run/stop":
             # r1063 T172：手动中止本轮（航线边界生效；不强杀线程）。
             try:
@@ -11884,8 +10315,6 @@ class _Handler(BaseHTTPRequestHandler):
                         "[干预] 手动解除 %s 熔断（原剩余 %ss · 原因 %s）",
                         plat, before.get("remain_s", 0),
                         before.get("reason") or "-")
-                    after = ((pac.snapshot().get("channels") or {})
-                             .get(plat) or {})
                     # 解除只是"允许再试"，不等于"已经恢复"。立刻单查一次，
                     # 用真实结果落账；未通就重新熔断，避免把"解除了"显示成
                     # "好了"（这是干预后一致性最容易被破坏的一处）。
@@ -12001,12 +10430,6 @@ class _Handler(BaseHTTPRequestHandler):
                 if plat not in _ALL_PLATS:
                     self._json({"ok": False, "err": "未知渠道"}, 400)
                     return
-                if plat.startswith("app_"):
-                    self._json({"ok": False, "app_login": True,
-                                "platform": plat,
-                                "err": "App 渠道没有网页验证窗：请用「渠道登录」"
-                                       "的内嵌真机画面完成登录"})
-                    return
                 cb = getattr(_State, "verify_cb", None)
                 if cb is None or not plat:
                     self._json({"ok": False,
@@ -12035,53 +10458,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(out)
             except Exception as e:
                 self._json({"ok": False, "err": str(e)}, 500)
-        elif self.path == "/api/channel/reset-app":
-            # 清某个 App 的本地数据（r1063 T87）：平台重新评估设备的最便宜一步。
-            try:
-                body = self._post_json("清 App 数据")
-                if body is None:
-                    return
-                plat = str(body.get("platform") or "").strip()
-                if plat not in _ALL_PLATS:
-                    self._json({"ok": False, "err": "未知渠道"}, 400)
-                    return
-                if plat not in _APP_CHANNELS:
-                    self._json({"ok": False,
-                                "err": "只有 App 渠道有「App 数据」可清（浏览器渠道请用重登/清会话）"},
-                               400)
-                    return
-                if not body.get("confirm"):
-                    self._json({"ok": False, "need_confirm": True,
-                                "err": "这是破坏性操作：会清掉该 App 的登录态与本地缓存，"
-                                       "需带 confirm=true 再调一次"}, 400)
-                    return
-                from crawlers import REGISTRY as _REG
-                pkg = str(getattr(_REG.get(plat), "package", "") or "")
-                if not pkg:
-                    self._json({"ok": False, "err": "该渠道没有包名"}, 400)
-                    return
-                from core.android import emulator as _emu
-                dev = _emu.device(_State.cfg or {})
-                out = dev._sh("shell", "pm", "clear", pkg) or ""
-                ok = "Success" in str(out)
-                _State.logger.warning("[干预] 清 App 数据 %s（%s）→ %s",
-                                      plat, pkg, str(out).strip()[:60])
-                if ok:
-                    # 清完就没有登录墙了，记忆也要清掉，否则窗口内不会再去试。
-                    # r1063 T131：统一走 _clear_login_wall_memo（连 app_gone 一起清）
-                    try:
-                        _clear_login_wall_memo(plat, "")
-                    except Exception:
-                        pass
-                self._json({"ok": ok, "plat": plat, "pkg": pkg,
-                            "detail": str(out).strip()[:120],
-                            "next": "该渠道需重新登录（App 内登一次即可）" if ok
-                                    else "pm clear 未返回 Success，请查设备连接"})
-            except Exception as e:
-                self._json({"ok": False, "err": str(e)}, 500)
         elif self.path == "/api/channel/clear-wall":
-            # 清登录墙/自杀熔断记忆（r1063 T131）：非破坏性，只让下一轮立刻重试。
-            # 适用：换了出口 IP、重启过模拟器、在 App 里登好了但没走槽位登录流程。
             try:
                 body = self._post_json("清登录墙")
                 if body is None:
@@ -12127,7 +10504,7 @@ _BUILD_STAMP = {"v": ""}
 def _build_stamp() -> str:
     """构建戳：**唯一实现在 `core.buildstamp`**（webui.py + webui_assets/*）。
 
-    以前这里自己算一份，`tools/demo_build.py` 与 `tools/release_align_check.py`
+    实现收口在 `core.buildstamp`，谁要算戳都调 `stamp_of()`。
     各算一份（只算 webui.py），模板外置后三处口径分叉，烘焙站点与运行时戳
     永远对不上。现在统一委托，谁要算戳都调 `core.buildstamp.stamp()`。
     """
@@ -12146,10 +10523,10 @@ def _page_html(version):
     比对 state.version，失配亮「刷新」横幅——Cache-Control: no-cache
     管不住重启窗口期一直开着的旧标签页（今日「布局抖动/点击不通」
     实报=陈旧标签页跑着中间代际代码，12 档窗宽矩阵证实现行代码零振荡）。
-    demo/烘焙站传 demo 代际同律，令牌必须替换勿泄漏。
+    令牌必须替换勿泄漏。
 
     同时注入通路名表（r658）：健康卡的「分通路」小标与 core.pacing 的
-    路径劣化提示都要给 `app-list` / `android-runtime` 这类账本键名
+    路径劣化提示都要给通路账本键名一个中文名。表在 core/channels.py 单源，
     一个中文名。表在 core/channels.py 单源，前端不许再抄一份。
     """
     from core.channels import PATH_CN as _PATH_CN
@@ -12232,7 +10609,7 @@ def _radar_auto_loop():
         time.sleep(90 if first else 7200)
         first = False
         try:
-            if DEMO["on"] or not _State.users:
+            if not _State.users:
                 continue
             if _State.lock.locked():
                 _State.logger.info("[雷达监控] 扫描进行中，跳过本轮快照")
@@ -12316,7 +10693,7 @@ def start_web(cfg, job, report_push, logger=None, users=None,
     if logger:
         _State.logger = logger
     port = int((cfg.get("web") or {}).get("port", 8765))
-    # 监听地址可配（web.host，默认 127.0.0.1）：手机端钉钉「完整详情」
+    # 监听地址可配（web.host，默认 127.0.0.1）：手机端消费端「完整详情」
     # 依赖局域网可达——服务只绑回环时 base_url 配了也连不上，host 必须可配
     host = _bind_host(cfg)
     try:
@@ -12360,7 +10737,7 @@ def start_web(cfg, job, report_push, logger=None, users=None,
         threading.Thread(target=_warm_strat, daemon=True,
                          name="strategy-warm").start()
         global _RADAR_AUTO_STARTED
-        if not _RADAR_AUTO_STARTED and not DEMO["on"]:
+        if not _RADAR_AUTO_STARTED:
             _RADAR_AUTO_STARTED = True
             threading.Thread(target=_radar_auto_loop, daemon=True,
                              name="radar-auto").start()
@@ -12402,176 +10779,11 @@ def rebind_web(port: int) -> bool:
     return True
 
 
-def _demo_seed_watches(db, state=None):
-    """演示态播种 2 个关注航班：让总览关注卡/关注台/走势在零配置下可见。
-    只写临时演示库旁的 flight_watch.json，不触碰真实 data/。"""
-    try:
-        state = state or _latest_state()
-        rows = ((state.get("users") or [{}])[0].get("flights") or [])
-        picked, seen = [], set()
-        for f in rows:
-            if len(picked) >= 2:
-                break
-            if not (f.get("code") and f.get("depTime") and f.get("arrTime")
-                    and f.get("date")):
-                continue
-            k = (f.get("from"), f.get("to"), f.get("date"))
-            if k in seen:
-                continue
-            seen.add(k)
-            picked.append(f)
-        watches = []
-        for f in picked:
-            try:
-                e = _watch_entry({
-                    "from": f.get("from"), "to": f.get("to"),
-                    "date": f.get("date"), "code": f.get("code"),
-                    "depTime": f.get("depTime"), "arrTime": f.get("arrTime"),
-                    "trans": f.get("trans") or "",
-                    "cross": f.get("cross") or f.get("crossDayDesc") or "",
-                    "stop": bool(f.get("stop")),
-                    "cabin": f.get("cabin") or "",
-                    "channels": list(_WATCH_PLATS),
-                })
-                price = f.get("price")
-                e["target"] = int(round(float(price) * 0.9)) if price else None
-                e["note"] = "演示：目标价与渠道可在配置台独立调整"
-                watches.append(e)
-            except Exception:
-                pass
-        if watches:
-            _watch_write({"演示用户": watches})
-            _WATCH_CACHE.clear()
-    except Exception:
-        pass
 
 
-def _demo_db_path(port):
-    """demo 合成库按端口分文件：全体实例共用单一 %TEMP%/ticket_demo_prices.db
-    时，并发启动会各自重建同一文件，写锁让后者卡在「进程活、不监听」
-    （r318 fixture 实测；并发全量下每个 webui 测试模块都会起一个 demo）。"""
-    return os.path.join(tempfile.gettempdir(),
-                        "ticket_demo_prices_%d.db" % int(port))
 
 
-def _demo_db_sweep(keep_port, max_age_s=3600):
-    """清掉历史遗留的 demo 库（r498）。实测临时目录里堆了 37 个、
-    合计 182MB——每个测试/演示进程按端口建一个，从不回收，长跑会占满
-    临时盘。
-
-    只删**同时满足**两个条件的：① 不是本次端口；② 超过 1 小时没被写过。
-    活跃实例会持续写它自己的库，mtime 很新，不会被误删；正在被别的实例
-    占用的旧文件删不掉（Windows 会抛 OSError），静默跳过即可。
-    """
-    now = time.time()
-    removed = 0
-    try:
-        # 整个函数体都在 try 内：gettempdir() 可能因环境异常抛错，而清理
-        # 是尽力而为——绝不能让启动路径因此崩掉。keep 的计算也走它，
-        # 所以同样放进 try。
-        keep = os.path.basename(_demo_db_path(keep_port))
-        base = tempfile.gettempdir()
-        for name in os.listdir(base):
-            if not (name.startswith("ticket_demo_prices_")
-                    and name.endswith(".db")):
-                continue
-            if name == keep:
-                continue
-            p = os.path.join(base, name)
-            try:
-                if now - os.path.getmtime(p) < max_age_s:
-                    continue
-                os.remove(p)
-                removed += 1
-            except OSError:
-                continue
-    except OSError:
-        pass
-    return removed
 
 
-def _demo_main():
-    """`python webui.py --demo`：零配置演示控制台（开源访客一键体验）。
-
-    生成确定性合成库（系统临时目录，不污染仓库），渲染链路与真机完全一致。"""
-    import argparse
-    import os
-    import tempfile
-    ap = argparse.ArgumentParser(description="机票监控控制台 · 演示模式")
-    ap.add_argument("--demo", action="store_true", help="启动演示数据控制台")
-    ap.add_argument("--port", type=int, default=8765,
-                    help="控制台端口（演示模式配合截图脚本用 8799）")
-    args = ap.parse_args()
-    if not args.demo:
-        print("控制台由 main.py 随监控启动；零配置体验请加 --demo")
-        return
-    from core.demo import build_demo_db, demo_cfg, demo_routes
-    from core.models import Route
-    # 先回收历史遗留库再建本次的（r498，见 _demo_db_sweep 注释）
-    try:
-        _swept = _demo_db_sweep(args.port)
-        if _swept:
-            print("已清理 %d 个历史演示库（临时目录）" % _swept)
-    except Exception:
-        pass
-    # 先占端口再建库（r499）：顺序反了会毁数据。实测链路——同一端口起第二个
-    # demo 时，旧代码先 build_demo_db（executescript 重建整库），再绑定端口；
-    # Windows 下 allow_reuse_address=False，绑定必然失败退出，但那时第一个
-    # 实例正在用的库**已经被清空重建**，且没有任何提示。
-    # 先绑定：占不到端口就在动数据之前退出。
-    try:
-        srv = _Srv(("127.0.0.1", args.port), _Handler)
-    except OSError as e:
-        print(f"⚠ 端口 {args.port} 已被占用，本次演示未启动"
-              f"（若是另一个演示实例，直接用它即可）：{e}")
-        return
-    db = _demo_db_path(args.port)
-    build_demo_db(db)
-    DEMO["on"] = True
-    _State.cfg = demo_cfg(db, port=args.port)
-    _State.boot_cfg = demo_cfg(db, port=args.port)
-    _State.users = [{
-        "name": "演示用户",
-        "routes": [Route(
-            from_code=r["from"], from_name=r["from_name"],
-            to_code=r["to"], to_name=r["to_name"], dates=r["dates"],
-            alert_direct=r["alert_direct"],
-            alert_transfer=r["alert_transfer"],
-            transfer_arrival_max=r["transfer_arrival_max"],
-            # 衔接下限/行李直挂曾未映射——演示静默丢失这两个配置维度
-            transfer_layover_min=r.get("transfer_layover_min", 0),
-            transfer_baggage=r.get("transfer_baggage", ""),
-            dep_time_min=r["dep_time_min"], dep_time_max=r["dep_time_max"])
-            for r in demo_routes()],
-        # 演示用户默认勾选的采集渠道 = 5 家浏览器 + 已注册 App。
-        # 写死 5 家会让演示的配置页只显示 5 个可勾项，而健康卡/检索/
-        # 关注台都已按 7 家渲染——同一页两套渠道宇宙。
-        "platforms": list(_watch_plats()),
-        "notifier": {"dingtalk": {"at_mobile": "138****1234"}},
-        "schedule": {"interval_minutes": 15},
-    }]
-    _State.version = "demo"
-    global _DEMO_WATCH_PATH
-    _DEMO_WATCH_PATH = os.path.join(
-        tempfile.gettempdir(), "ticket_demo_watch_%d.json" % args.port)
-    _demo_seed_watches(db)
-    # srv 已在建库之前绑定好（r499）：这里不能再建一次，否则二次绑定必失败
-    _State.listen = "127.0.0.1:{}".format(args.port)
-    _State.started_at = time.strftime("%Y-%m-%d %H:%M:%S")
-    # 控制台可能跑在 GBK 终端（Windows 默认）：emoji 直出会
-    # UnicodeEncodeError 令演示服务启动即死（pytest/截图脚本实锤）
-    print(f"[DEMO] 演示控制台: http://127.0.0.1:{args.port}  （数据为合成，Ctrl+C 退出）")
-    try:
-        srv.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        # 合成库每次启动按需重建，退出即删：批量起 demo 时不在 %TEMP% 留库
-        try:
-            os.remove(db)
-        except OSError:
-            pass
 
 
-if __name__ == "__main__":
-    _demo_main()

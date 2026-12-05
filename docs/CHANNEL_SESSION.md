@@ -18,9 +18,8 @@
 | save_error | 登录工作线程未能完成保存 |
 | read_error | **前端派生**：`/api/login-state` 读取失败，界面保留上次资料并自动重试 |
 | loading | **前端派生**：尚未拿到首份快照 |
-| demo | **前端派生**：演示模式，会话未经验证（演示徽标同屏） |
 
-> 前 10 个由后端产出；后 3 个是界面在前端按响应情况派生的状态（2026-11-01 核对 `webui.py::channelAuthView`）。看到 `read_error` 不代表账号失效，只代表这一次没读到。
+> 前 10 个由后端产出；后 2 个是界面按响应情况派生的状态（见 webui.py::channelAuthView）。看到 read_error 不代表账号失效，只代表这一次没读到。
 
 `challenge` 的证据来自采集账本 `fetch_paths`（不是 monitor.log 的轮次）：同一入口最近一次是 `blocked`（滑块/验证码）或 `login`，且之后没有同入口成功、也没有更新的会话保存；看不懂的 `blocked` 原文不归入该状态。它与会话失效是两件事——滑块拦截时账号往往还在，动作是打开该渠道窗口完成验证。
 
@@ -32,7 +31,7 @@
 
 ## 保存与采集
 
-浏览器五渠道共用当前启动生效的绝对会话目录，每个渠道拥有独立 profile。App 渠道不用浏览器 profile，走「登录快照」（见 `docs/APP_CHANNELS.md`）。同一 profile 的网页登录和浏览器采集互斥，忙碌错误不归类为认证失败。修改会话目录后仍按既有启动级约定，在重启后统一生效。
+浏览器五渠道共用当前启动生效的绝对会话目录，每个渠道拥有独立 profile。同一 profile 的网页登录和浏览器采集互斥，忙碌错误不归类为认证失败；修改会话目录按启动级约定，重启后统一生效。
 
 ### 「同一 profile」不等于「站点每个入口都认」
 
@@ -63,13 +62,11 @@
 
 针对性回归覆盖原子保存与失败、同 profile 互斥、旧 profile 迁移、Cookie 作用域、新保存后的缓存失效、认证证据时间及范围、304 独立刷新、跨页状态和请求乱序。测试使用临时 profile、离线 HTTP 替身及浏览器拦截，不能替代真实渠道认可当前会话的验证。
 
-```powershell
-$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
-$env:PYTHONIOENCODING='utf-8'
+```bash
 python -m pytest tests/test_channel_session_bridge.py tests/test_channel_health_evidence.py tests/test_channel_status.py -q
 ```
 
-> 认证分类的用例实际就在上列 `test_channel_status.py` 里（UI 侧的会话态展示回归由 `tools/uitest.py` 全功能自检覆盖）；早期草案点名的 `tests/test_channel_auth_classification.py` **从未创建**（2026-10-27 核对），已从命令中移除。
+> 认证分类的用例实际就在上列 `test_channel_status.py` 里。
 
 国际路径的渠道能力不齐，**不要一概而论**（2026-10-27 核实）：
 - **飞猪国际**：已有真实列表路径（`sjipiao.fliggy.com` PC 列表，`_parse_intl_items` 解析，账本记为「sjipiao.fliggy.com 国际列表」），日历仅作补充。

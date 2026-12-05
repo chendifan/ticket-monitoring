@@ -232,7 +232,3 @@ def test_v204_dirty_state_single_color():
 
 # ---- P2-2：页脚/demoBar 链接触控热区外扩 ----
 
-def test_v204_touch_hotspot_expansion():
-    assert "#foot a,.demoBar a,.verbar a{position:relative}" in PAGE
-    assert ("#foot a::after,.demoBar a::after,.verbar a::after"
-            "{content:'';position:absolute;inset:-10px -4px}") in PAGE

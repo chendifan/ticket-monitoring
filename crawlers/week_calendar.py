@@ -1,6 +1,5 @@
 """跨日期低价条（周历）公共件（r1063 T150）。
 
-为什么要有这一层：**"列表空"不等于"没价"**。途牛实测（2026-11-09）列表写
 「很抱歉，暂未查询到符合您要求的航班」，而页面顶部周历仍有 `11-16 ￥388`；
 携程同样有这条条带（国际 `SHA→TYO 11-16 ￥1200`、国内 `SHA→BJS 11-16 ￥400`）。
 
@@ -68,8 +67,6 @@ class WeekCalendarMixin:
             opener = browser_factory or self.browser
             with opener(headless=headless) as ctx:
                 # 用 getattr 取 `new_page`：本类是**纯 mixin**，静态门禁
-                # （test_r1063_no_missing_methods）看不到继承链上的定义，
-                # 直接 self.new_page() 会被误判为"调用了不存在的方法"。
                 new_page = getattr(self, "new_page")
                 page = new_page(ctx)
                 page.goto(url, wait_until="domcontentloaded", timeout=45000)

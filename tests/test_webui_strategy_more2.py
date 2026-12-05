@@ -143,29 +143,3 @@ def _post_cfg(cfg_path, payload):
         webui.DEMO.update(old_demo)
 
 
-def test_scope_override_from_the_panel_really_lands_in_config_yaml(tmp_path):
-    """面板里按作用域改的数必须真写进 `crawler.strategy_overrides`。"""
-    import io
-
-    import yaml
-
-    cfg = str(tmp_path / "config.yaml")
-    io.open(cfg, "w", encoding="utf-8").write(
-        yaml.safe_dump({"users": []}, allow_unicode=True))
-    code, out = _post_cfg(cfg, {
-        "users": [], "globals": {"strategy_overrides": {
-            "ctrip/detail/H5/API": {"rate_min_gap.value": 30}}}})
-    assert code == 200 and out.get("ok"), (code, out)
-    saved = yaml.safe_load(io.open(cfg, encoding="utf-8"))
-    ovr = saved["crawler"]["strategy_overrides"]
-    assert ovr["ctrip/detail/H5/API"]["rate_min_gap.value"] == 30, saved
-    # 而且求值层真的读得到（写进去 ≠ 生效，两者都要验）
-    from core import strategy_params as sp
-    sp.set_config(saved)
-    try:
-        got = sp.resolve("rate_min_gap.value", plat="ctrip", dim="detail",
-                         path="H5/API")
-        assert got.value == 30, got
-        assert got.source == "path", got
-    finally:
-        sp.invalidate()

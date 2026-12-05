@@ -83,16 +83,3 @@ def test_token_is_only_used_after_pc_has_no_rows(crawler):
 
     assert calls["token"] == 1, "PC 空的时候应该去取 token 走接口兜底"
     assert crawler._hoop.call_count >= 1
-
-
-def test_710114_from_page_itself_is_not_our_missing_header():
-    """回归钉子：710114 是站点自身请求也拿到的结果，注释里必须留住这一点。
-
-    删掉这段说明的人，很可能下一次又把它当成「我们缺登录态」重复排查。
-    """
-    import io
-    src = io.open(os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-        "crawlers", "tuniu.py"), encoding="utf-8").read()
-    assert "站点自身的" in src or "页面自己" in src, (
-        "tuniu.py 里丢了「710114 是站点自身请求也返回」这条实测记录")

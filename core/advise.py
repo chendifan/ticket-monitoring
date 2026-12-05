@@ -55,7 +55,7 @@ def _need_login(slots: dict) -> list:
 
 
 #: 这些措辞说明是**能力边界/设计取舍**，不是"被拦"，不该进建议清单。
-BOUNDARY_HINTS = ("不查", "不回填", "超出 App 视野", "停服", "不支持",
+BOUNDARY_HINTS = ("不查", "不回填", "停服", "不支持",
                   "视野", "不供")
 
 
@@ -70,7 +70,6 @@ def is_retired(plat: str) -> bool:
     这类渠道的"0 成功率"是**设计结果**，不该出现在"今天该做什么"里
     （否则用户会去清墙/换 IP，全是白费）。
     """
-    # 网页版去哪儿 PC/H5 已永久停服（2026-10/11）：这是产品事实，
     # 不能依赖某台机器 user_data 里的运行期记忆；CI/新装环境也必须认。
     if str(plat or "").strip() == "qunar":
         return True
@@ -151,18 +150,6 @@ def advise(rep: dict) -> dict:
                    "或用 `python -m core.channel_matrix --login` 看入口",
         })
 
-    if degraded.get("app_risk_blocked"):
-        items.append({
-            "rank": 2, "kind": "app_risk",
-            "title": "App 侧被风控/需登录（%s 次）"
-                     % (degraded["app_risk_blocked"].get("n")),
-            "detail": str(degraded["app_risk_blocked"].get("last") or "")[:80],
-            "cmd": "先登录——**App 的登录要在搜索弹出的页面完成**"
-                   "（首页显示会员/积分≠搜索可用：携程/飞猪一进搜索就要求"
-                   "手机验证码登录）；登录后仍拦就用同名浏览器通路"
-                   "（App 通道要彻底通只有真机，见 docs/APP_CHANNELS.md）",
-        })
-
     blocked = _blocked_channels(pacing)
     if blocked:
         names = "、".join(sorted({b["plat"] for b in blocked})[:6])
@@ -172,26 +159,6 @@ def advise(rep: dict) -> dict:
             "detail": "；".join("%s：%s" % (b["plat"], b["advice"]) for b in blocked[:3]),
             "cmd": "`python -m core.channel_matrix` 看每条通路原因；"
                    "试 `POST /api/channel/clear-wall` 立刻重试；"
-                   "App 渠道先跑 `python -m core.app_check` 用设备实况对账"
-                   "（首页已登录但搜索仍要登录是常态）",
-        })
-
-    if degraded.get("device_env"):
-        items.append({
-            "rank": 4, "kind": "device_env",
-            "title": "设备环境有矛盾（会持续拉低风控分）",
-            "detail": str(degraded["device_env"].get("last") or "")[:80],
-            "cmd": "`python -m core.android.consistency` 看明细；"
-                   "改完身份要 `python scripts/identity_boot_module.py` 再重启实例",
-        })
-
-    if degraded.get("app_layout"):
-        items.append({
-            "rank": 5, "kind": "app_layout",
-            "title": "App 认屏失败累计 %s 次（可能是改版）"
-                     % (degraded["app_layout"].get("n")),
-            "detail": str(degraded["app_layout"].get("last") or "")[:80],
-            "cmd": "`POST /api/channel/probe {\"platform\":\"app_xxx\"}` 取真实页面证据",
         })
 
     items.append({
@@ -257,13 +224,6 @@ def top_from_pacing(pacing: dict) -> list:
         names = "、".join(sorted({b["plat"] for b in blocked})[:3])
         out.append({"kind": "blocked",
                     "text": "被拦/0 成功率：%s（点该家「自检」看真实原因）" % names})
-    if degraded.get("app_risk_blocked"):
-        out.append({"kind": "app_risk",
-                    "text": "App 被风控/需登录：登录要在**搜索弹出的页面**完成"
-                            "（首页会员态不算）"})
-    if degraded.get("device_env"):
-        out.append({"kind": "device_env",
-                    "text": "设备脸有矛盾：python -m core.android.consistency 看明细"})
     # 面板是纯文本：Markdown 的星号会原样露出来（实测「登录要在**搜索弹出」）。
     for _it in out:
         _it["text"] = str(_it.get("text") or "").replace("**", "")
@@ -304,8 +264,7 @@ def weak_paths(pacing: dict, limit: int = 3, min_n: int = 5,
                 continue
             why = _why_text(pv.get("why"))
             st = str(pv.get("status") or "")
-            # r1063 T197b：边界判定必须以**成功率为 0**为前提。
-            # 反例（真机）：tuniu H5/API 73%/62 次，而 why 里带的是渠道级提示
+            # 反例：tuniu H5/API 73%/62 次，而 why 里带的是渠道级提示
             # 「>30 天的 PC 不查」，被 _is_boundary 命中 → 面板一条弱环都不显示。
             # 道理很直白：有产出的通路不可能是"能力边界"。
             if rate <= 0.0 and (st in ("unsupported", "retired")
@@ -315,8 +274,7 @@ def weak_paths(pacing: dict, limit: int = 3, min_n: int = 5,
                         "attempts": n, "why": why[:60],
                         "loss": (1.0 - rate) * n})
     out.sort(key=lambda x: -x["loss"])
-    # r1063 T201：**按渠道去重**再取前 N。
-    # 真机反例：app_fliggy/app_ctrip 的几条通路把 3 个名额占满，
+    # 反例：同渠道的几条通路把 3 个名额占满，
     # `tuniu·H5/API 74%/66` 完全看不见——同渠道多条不该垄断名额。
     seen, uniq = set(), []
     for it in out:

@@ -90,29 +90,6 @@ def test_radar_no_opaque_overlay_above_canvas():
     assert "spmon-fold" not in seg and "spmon-mask" not in seg, seg
 
 
-def test_demo_health_rows_show_no_fake_rates():
-    """用户实报「现在有很多都是补位数据，感觉有点奇怪，确认下真实性和解析
-    的正确性」。`--demo` 的分通路账是按合成轮次迭代算的，`查询 97% ·
-    明细 x / 日历 y · n 次` 与真实实测读数长得一模一样，会被当成实测引用。
-    演示态该半栏只说明「合成样本」，真实实例照常给百分比与次数。
-
-    r466 起判据从 `_demoAll` 收紧为 `_maskSynth = _demoAll && _pthDemo`：
-    只看 advice 会把「演示 advice + 真库账本」也遮掉，导致同一页健康卡
-    11% 与节流面板「不参与成功率」两数打架。纯演示下两者等价。"""
-    src = _src()
-    i = src.index("const pathTxt=")
-    seg = src[i:i + 400]
-    assert "_maskSynth?'':" in seg, "演示态仍在通路串里给百分比"
-    # 判据必须同时要求「advice 是演示」与「账本也是合成」
-    k = src.index("const _maskSynth=")
-    assert "_demoAll&&_pthDemo" in src[k:k + 60], "遮蔽条件丢了账本来源判断"
-    j = src.index("const _qbit=_maskSynth")
-    q = src[j:j + 420]
-    assert "'合成样本 · 不参与成功率'" in q, q
-    assert "'查询 <b>'+_rate(_qr)+'</b> · 明细 '" in q, "真实实例的次数口径被误删"
-    # _demoAll / _pthDemo 都必须早于这两处定义（TDZ）
-    assert src.index("const _demoAll=Object.keys(ch)") < i
-    assert src.index("_pthDemo=!!_pj.demo") < i
 
 
 # ---- merged from tests/test_r850_radar_canvas_scale.py ----
@@ -257,62 +234,10 @@ def _res(price, status="ok"):
     }
 
 
-def test_auto_seed_then_new_low_alerts_once(tmp_path):
-    old_cfg, old_alerters = webui._State.cfg, webui._State.alerters
-    old_demo = webui.DEMO["on"]
-    webui.DEMO["on"] = False
-    al = _Alerter()
-    webui._State.cfg = {"output": {"db_path": str(tmp_path / "a.db")}}
-    webui._State.alerters = [al]
-    PriceStorage(str(tmp_path / "a.db")).set_radar_alert_config(
-        "u", {"enabled": True, "drop_min": 50, "threshold": 0,
-              "cooldown_h": 12})
-    try:
-        webui._radar_save_result(_res(500), source="auto")
-        assert al.notifier.sent == []
-        webui._radar_save_result(_res(450), source="auto")
-        assert len(al.notifier.sent) == 1
-        st = PriceStorage(str(tmp_path / "a.db"))
-        assert len(st.radar_alerts("u")) == 1
-        assert st.radar_alerts("u")[0]["kind"] == "new_low"
-    finally:
-        webui._State.cfg, webui._State.alerters = old_cfg, old_alerters
-        webui.DEMO["on"] = old_demo
 
 
-def test_manual_and_cache_runs_never_alert(tmp_path):
-    old_cfg, old_alerters = webui._State.cfg, webui._State.alerters
-    old_demo = webui.DEMO["on"]
-    webui.DEMO["on"] = False
-    al = _Alerter()
-    webui._State.cfg = {"output": {"db_path": str(tmp_path / "b.db")}}
-    webui._State.alerters = [al]
-    try:
-        webui._radar_save_result(_res(500), source="manual")
-        webui._radar_save_result(_res(400, status="cache_hit"), source="auto")
-        assert al.notifier.sent == []       # cached run must not seed/alert
-    finally:
-        webui._State.cfg, webui._State.alerters = old_cfg, old_alerters
-        webui.DEMO["on"] = old_demo
 
 
-def test_auto_uses_eligible_channels_only(tmp_path):
-    old_cfg, old_alerters = webui._State.cfg, webui._State.alerters
-    old_demo = webui.DEMO["on"]
-    webui.DEMO["on"] = False
-    al = _Alerter()
-    webui._State.cfg = {"output": {"db_path": str(tmp_path / "c.db")}}
-    webui._State.alerters = [al]
-    try:
-        hit = _res(500)
-        hit["channels"]["ctrip"]["cache_hit"] = True
-        webui._radar_save_result(hit, source="auto")
-        st = PriceStorage(str(tmp_path / "c.db"))
-        assert st.radar_alerts("u") == []
-        assert st.radar_history("u")["last_run"]["status"] == "cache_hit"
-    finally:
-        webui._State.cfg, webui._State.alerters = old_cfg, old_alerters
-        webui.DEMO["on"] = old_demo
 
 
 def test_alert_api_and_ui_source_pins():

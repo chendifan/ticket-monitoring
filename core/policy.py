@@ -7,7 +7,7 @@
 
 * `ChannelBreaker` 判「冷却多久」（只看 HTTP 拒绝与挑战）；
 * `Pacing` 判「这一轮要不要跑、跑多快」（只看 TTL 与令牌桶）；
-* `riskscore` 判「风险多少分、该停还是该换身份」（只看信号加权）；
+* `riskscore` 判「风险多少分、该停还是该降速」（只看信号加权）；
 * `yield_stats` 判「成功率多少、间隔建议多少」（只看产量）。
 
 四套结论合在一起就会出现矛盾的决定：熔断器说「停 40 分钟」，产量账说
@@ -27,7 +27,6 @@
 `pace_factor` 间隔倍率（1.0=原样；>1 降负荷；<1 有余量可加频）
 `humanize`    拟人化轮数倍率（风险高时把「像人」这件事做得更足）
 `need_warmup` 下次是否**必须**先预热（会话没养熟就别打深链）
-`rotate`      是否建议换设备身份（**只建议，不自动执行**）
 `reasons`     人可读的理由（面板/日志直接用）
 `decisions`   决策明细：这次读了哪些参数、生效值多少、**来自哪一层**、为什么读
 ============  ==========================================================
@@ -37,7 +36,7 @@
 0. **人工停手**（`user_data/<profile>/strategy_halt.json`） → `blocked`，
    按人工给的分钟数停；`minutes<=0` 或已到期一律**不拦**（见下文「人工停手」）；
 1. 登录退避（`LoginLedger.wait_s > 0`） → 降速 + 强制预热，**不关闸**；
-2. `riskscore` 到 `human`/`rotate` 档 → `blocked`（默认 1h，等人工过验证）；
+2. `riskscore` 到 `human` 档 → `blocked`（默认 1h，等人工过验证）；
 3. 到 `pause` 档 → **不关闸**，只压到最慢一档（短时冷却归 `ChannelBreaker`）；
 4. 到 `slow` 档 → `degraded`（默认 2.5×）；
 5. 到 `watch` 档 → `watch`（默认 1.5×）；
@@ -58,15 +57,12 @@
 倍率仍 1.5×、`need_warmup=True`，**成功一次就转正**。理由很实在——刚被
 拦过的会话，第一次请求最容易再触发一次；直接满速等于把刚恢复的渠道再打回去。
 
-参数化（r1063，2026-11-06）：所有决定数字都**现读参数层**
 --------------------------------------------------------
-本模块曾自带三张常量表（`_PACE` / `_BLOCK_S` / `_STICKY_S`）与三个产量阈值
 字面量（8 / 0.40 / 0.90）。它们现在是 `core/strategy_contract.py` 里登记的
 `Param`，配置键在 `crawler.policy.*` / `crawler.health.*`，默认值与搬家前**逐位
-相等**（门禁 `tests/test_r1063_policy_params_equivalent.py` 逐个对）：
 
     _pace(state)     ← crawler.policy.pace.<state>      1.0/1.5/1.5/2.5/3.0
-    _block(level)    ← crawler.policy.block_s.<level>   3600/3600（human/rotate）
+    _block(level)    ← crawler.policy.block_s.<level>   3600（human）
     _sticky(state)   ← crawler.policy.sticky_s.<state>  1800/3600/1800
     _band(key)       ← crawler.health.<key>             8 / 0.40 / 0.90
 
@@ -83,9 +79,7 @@
 `health_slow_factor` / `health_min_samples` 是 **pacing 的 TTL 阶梯**（改采集
 **间隔**）；`crawler.health.min_samples` / `ok_low` / `ok_high` 是 **policy 的
 产量分带**（改**风险姿态倍率**）；`pace_factor.*` 是风险档位倍率。三者互不影响，
-键名相似是历史原因（r485 的 pacing 四档 + r1063 的 policy 分带各登记一次）。
 
-决策明细（`decisions`，r1063 T5）：让「谁说了算」看得见
 -----------------------------------------------------
 界面被问过最多的一句话是「这个 2.5× 到底是谁定的？」。`decide()` 因此把**这次
 真正读过的每一个参数**记进 `ChannelPolicy.decisions`，一条一个 dict：
@@ -102,7 +96,6 @@
 顺序 = 读取顺序（先五档倍率、再停手窗口、再余温、最后产量判据）。坏值兜底时
 `why` 里追加「配置值 X 无法解析，按默认 Y」——面板因此不必另开一列。
 
-人工停手（halt，r1063 T5）：最高优先级、单独落盘、到期自动失效
 -------------------------------------------------------------
 人工点了「停手」，那是**人的判断**，不许败给任何自动分档：`decide()` 的**第一段**
 就查 `strategy_halt.json`，命中即 `blocked`（`allow=False`、`stop_until` 取人工
@@ -117,7 +110,6 @@
    判死（设计 I6）；进程重启后照旧按文件里的到期时间恢复，不额外记内存态；
 3. **`reset_auto()` 不碰 halt**：「解除自动熔断」与「恢复人工停手」是两件事，
    界面上是两个按钮（T6 接线）；
-4. **这条链上的失败一律不许静默**（复核 2026-11-06）：读不懂的停手记录由
    `read_halt_ex()` 作为「事实」返回，`decide()` 写进 `reasons`；**日志侧按
    文件签名去重**（`_warn_bad_file`：同一份坏文件只喊一次，改一版再喊一次
    ——每个渠道每一轮一条 warning 会把日志淹掉）；整份文件读不懂与「文件不
@@ -148,7 +140,6 @@ HALT_FILE = "strategy_halt.json"
 STATES = ("healthy", "rehab", "watch", "degraded", "blocked")
 
 # 决定参数对照表：本模块的语义键 → 参数层 pid。
-# 存在的意义是**门禁对账**（`tests/test_r1063_policy_params_equivalent.py`
 # 拿它与搬家前的常量逐个比），以及让「哪些数字是可调的」一眼可查；
 # 它装的是 pid 字符串，**不是数值**——值永远在 `decide()` 里现读。
 POLICY_PIDS = {
@@ -158,9 +149,8 @@ POLICY_PIDS = {
     "pace.watch": "pace_factor.watch",
     "pace.degraded": "pace_factor.degraded",
     "pace.blocked": "pace_factor.blocked",
-    # 停手时长（原 `_BLOCK_S`；human/rotate 两档，其余档在本层不停手）
+    # 停手时长（原 `_BLOCK_S`；human 档在本层停手）
     "block.human": "block_window.human",
-    "block.rotate": "block_window.rotate",
     # 余温窗口（原 `_STICKY_S`）：证据在窗口内继续生效，过点自动失效
     "sticky.watch": "residue_window.watch",
     "sticky.degraded": "residue_window.degraded",
@@ -189,7 +179,6 @@ def _value(key: str, plat: str = "") -> object:
 def _say_bad(param, raw, warn: list = None) -> None:
     """坏值的说明句**只落一处**：有收集器就进 `reasons`，没有就打 warning 日志。
 
-    为什么两路都要有（与 `core/riskscore.py::_say_bad` 同律，复核 2026-11-06）：
     `decide()` 会把 `reasons` 一路带到面板与日志，但本模块的取值点不止那一条
     ——别的调用方（报表/界面/后续 T 任务的直接读档位）**没有 reasons 可写**，
     以前就完全不吭声：用户把 `crawler.policy.pace.watch` 写成 `"2.0x"`，程序
@@ -210,7 +199,6 @@ def _note(dec: list, pid: str, value: object, source: str, why: str) -> None:
         dec.append({"pid": pid, "value": value, "source": source, "why": why})
 
 
-# 策略开关的读点（r1063 T12c）：`<sid>.enabled`，**缺省 True＝今天的行为**。
 #
 # 关掉一条策略 = 该策略「不生效」的语义（Spec §2 推论：关的是**处置**，不是
 # 记账——观测与留证继续跑）。本模块管三条：间隔倍率（`pace_factor`）、停手
@@ -249,7 +237,6 @@ def _coerce(key: str, plat: str, cast, warn: list = None, dec: list = None,
             why: str = "") -> object:
     """现读参数、转成目标类型；**用户把值写坏了就退回目录里的默认值**并留一句话。
 
-    为什么必须兜底（复核 2026-11-06）：手写的 `config.yaml` 里出现 `"2.0x"` /
     `"一小时"` 这类值时，参数层按「类型不硬转」原样返回，`float()`/`int()` 于是
     抛 `ValueError`；而 `crawlers/base.py::_policy_now` 是裸
     `except Exception: return None`，`_policy_gate` 再把 `None` 解释成放行——
@@ -312,7 +299,7 @@ def _pace(state: str, plat: str = "", warn: list = None,
 
 def _block(level: str, plat: str = "", warn: list = None,
            dec: list = None) -> int:
-    """human/rotate 档的停手时长（秒）。未知档按 `human` 档
+    """human 档的停手时长（秒）。未知档按 `human` 档
     （等价旧的 `_BLOCK_S.get(level, 3600)`；pause/slow/watch 在本层本就不停手）。"""
     key = "block.%s" % level
     if key not in POLICY_PIDS:
@@ -385,7 +372,6 @@ def _load_ex(path: str) -> tuple:
       * `"ok"`：读到了对象；
       * `"bad"`：文件在，但读不懂（半个 JSON、不是对象、读不动）。
 
-    为什么必须分开（复核 2026-11-06 Critical 3）：原来一律回 `{}`，于是
     「手改成半个 JSON 的 `strategy_halt.json`」与「本来就没有停手文件」在
     调用方看来**完全一样**——人工停手凭空消失、采集继续跑、全链路无痕；
     `policy_state.json` 同理会变成「每次启动都从零开始」而没人知道。
@@ -411,12 +397,10 @@ def _load(path: str) -> dict:
     return _load_ex(path)[0]
 
 
-# 已经喊过的坏文件（`(path, 原因标签) -> 签名`）。为什么要有（复核 2026-11-06）：
 # `decide()` 每个渠道每一轮都读一次停手文件，告警若跟着每次读走，坏文件
 # 就是每分钟一条 warning——日志被淹掉之后真正的告警再也看不见，比不喊更糟。
 # 按「文件签名」去重之后：同一份坏文件只喊一次，改一版（签名变）重新喊。
 #
-# 为什么键里还要有**原因标签**（复核 2026-11-06 Important 1）：同一份坏文件
 # 下，「读不懂」（read）与「本次写入会覆盖它、其它渠道的停手一并丢」（overwrite）
 # 是两件不同的事，后者更该被看见。只按 `(path, sig)` 去重时，路由「先读一次、
 # 再写一次」的次序会把 overwrite 那句每次都吞掉——读者只看到「读不懂」，永远
@@ -530,7 +514,6 @@ def profile_of(plat: str) -> str:
     全仓唯一口径：抄自爬虫自己的 `profile_name or name`。
     **绝不能图省事写成 `plat`**：`fliggy` 的 H5 爬虫 `name="fliggy"` 而
     `profile_name="fliggy_h5"`，写成 plat 就会把停手写进没人读的目录
-    （复核 2026-11-06 Critical）。webui 的 `_profile_of` 现在代理到这里，
     避免两处各写一份、日后漂移。
     """
     plat = str(plat or "").strip()
@@ -559,7 +542,6 @@ def read_halt_ex(profile_dir: str) -> tuple:
     `bad` 是 `[{"plat": str, "why": str}]`，只装**本来像条停手记录但读不懂**
     的项（`until` 被手改成 `"明天"`、或整条不是字典）；`why` 是给人看的说明。
 
-    为什么不在这里就 `continue` 掉（复核 2026-11-06 Important 2）：以前坏记录被
     静默丢弃，`decide()` 里那段「坏 until 留一句话」的守卫于是**永远走不到**
     ——意图装在了错误的层。净效果是最坏的一种：手改坏的 `strategy_halt.json`
     让「人工停手」凭空消失、采集继续跑、全链路无痕。现在把「读不懂」作为
@@ -671,12 +653,10 @@ def set_halt(profile_dir: str, plat: str, minutes: int, note: str = "",
 
     **返回值两种**：写盘成功 → 写盘后的完整停手表 `{key: {"until","note"}}`；
     写盘失败 → `False`（并打 warning）。停手是**安全动作**，一次磁盘故障就
-    报成功的话，界面会显示「已停手」而渠道其实还在跑（复核 2026-11-06）。
 
     调用方判失败必须写 `if rec is False:`（T6 的路由就是这么写的）——
     **绝不能写 `if not rec:`**：`minutes<=0`（立即失效）那条路径写盘成功后
     返回的停手表可以是**空字典**（`until<=0` 不算停手），`not {}` 会把一次
-    完全正常的「立即失效」报成 500（复核 2026-11-06 陷阱 A）。
 
     `plat` 为空 → `ValueError`：停手必须挂在某个渠道上，写一个 `""` 键既查
     不到也删不掉，等于「点了停手什么都没发生」。
@@ -702,7 +682,6 @@ def set_halt(profile_dir: str, plat: str, minutes: int, note: str = "",
         # 老文件读不懂 → 这次写入会**覆盖**它（其它渠道的停手跟着丢）。不许
         # 静默：至少让操作员知道「刚才那份手改坏的停手表被这一笔换掉了」。
         # 这一句与「读不懂」是**两种原因**（`_BAD_OVERWRITE`），不会被前一次
-        # 读取的告警去重掉（复核 2026-11-06 Important 1）。
         _warn_bad_file(path, _sig(path), "；".join([
             halt_bad_msg({"plat": "*",
                           "why": "JSON 解析失败或内容不是对象（可能被手改过"
@@ -762,12 +741,12 @@ class ChannelPolicy:
     """一个渠道一次的完整决定。不可变语义：构造后只读。"""
 
     __slots__ = ("plat", "state", "allow", "stop_until", "pace_factor",
-                 "humanize", "need_warmup", "rotate", "reasons", "score",
+                 "humanize", "need_warmup", "reasons", "score",
                  "decided_at", "decisions")
 
     def __init__(self, plat, state="healthy", allow=True, stop_until=0.0,
                  pace_factor=1.0, humanize=1.0, need_warmup=False,
-                 rotate=False, reasons=None, score=0.0, decided_at=0.0,
+                 reasons=None, score=0.0, decided_at=0.0,
                  decisions=None):
         self.plat = str(plat)
         self.state = str(state)
@@ -776,11 +755,9 @@ class ChannelPolicy:
         self.pace_factor = float(pace_factor or 1.0)
         self.humanize = float(humanize or 1.0)
         self.need_warmup = bool(need_warmup)
-        self.rotate = bool(rotate)
         self.reasons = list(reasons or [])
         self.score = float(score or 0.0)
         self.decided_at = float(decided_at or 0.0)
-        # 决策明细（r1063 T5）：**只读**，构造后不再追加。默认空列表是为了
         # 兼容旧的手工构造（`ChannelPolicy("ctrip", "degraded", True, 0, 2.5)`）
         # 与测试夹具——它们不该为了一个显示字段去改每一个调用点。
         self.decisions = [dict(x) for x in (decisions or [])]
@@ -794,7 +771,7 @@ class ChannelPolicy:
             "plat": self.plat, "state": self.state, "allow": self.allow,
             "wait_s": self.wait_s(), "pace_factor": self.pace_factor,
             "humanize": self.humanize, "need_warmup": self.need_warmup,
-            "rotate": self.rotate, "score": self.score,
+            "score": self.score,
             "reasons": list(self.reasons),
             # 只加键、不改既有键：`/api/pacing` 的既有消费方按名字取，
             # 多一个 `decisions` 不会打破它（T12/T13 用它回答「谁说了算」）。
@@ -851,7 +828,6 @@ class PolicyEngine:
         留一条痕、且只留一条（同 `read_halt_ex` 的告警口径）：手改坏的
         `policy_state.json` 表现为「自动熔断/余温全部消失」，而正常启动
         （文件不存在）**不算**异常、一个字都不喊——否则每次开机都是一条
-        warning，真正的告警会被淹掉（复核 2026-11-06 陷阱 C）。
         """
         d, kind = _load_ex(self.state_path)
         if kind == "bad":
@@ -884,7 +860,6 @@ class PolicyEngine:
         `plat` 给了只清该渠道，没给清全部（T6 的 `/api/pacing/reset` 是**按
         渠道**调的）。
 
-        **返回是否真的落盘**（复核 2026-11-06 Important 2）：原来这里把
         `_save_json()` 的返回值丢掉、异常也吞掉，返回 `None` ——于是调用方那圈
         `except` 永远走不到，`_save_json` 失败时接口照样回「已解除」、零痕迹，
         而策略层还在拦。写不动就是写不动，必须让调用方知道（并自己决定怎么
@@ -912,8 +887,7 @@ class PolicyEngine:
     # ---------- 决定 ----------
     def decide(self, plat: str, *, now: float = None,
                statuses=None, soft: bool = False, captcha: bool = False,
-               login_wall: bool = False, identity_score=None,
-               stealth_score=None, rate_pressure: bool = False,
+               login_wall: bool = False, rate_pressure: bool = False,
                two_way: bool = False) -> ChannelPolicy:
         """出决定。``two_way`` 只查询不更新状态机（给报表/面板用）。"""
         ts = float(now if now is not None else time.time())
@@ -933,10 +907,6 @@ class PolicyEngine:
         # 余温按它算）。人工停手一旦混进去，`reset_auto()` 就会顺手把人的
         # 命令解掉，而且自动窗口会被 5 分钟的人工窗口改写（见模块文档）。
         #
-        # `rotate=False` 也写死：人工停手期间不该同时建议换身份——面板上给出
-        # 两个方向相反的动作，操作员只会犯迷糊。
-        #
-        # **读不懂的停手记录必须在 reasons 里吭声**（复核 2026-11-06 Important 2）：
         # 坏记录被静默丢弃 = 「人工停手」凭空消失、采集照跑、全链路无痕。归因和
         # 说明句只能落在有 reasons 的这一层（`read_halt_ex()` 那层没地方写）。
         halts, bad_halts = read_halt_ex(self.base_dir)
@@ -946,7 +916,6 @@ class PolicyEngine:
             # 该在 reasons 里吭一声；具体是哪条记录坏了归 `why` 说。
             if b["plat"] not in ("*", plat):
                 continue
-            # **只写进 reasons，不再打日志**（复核 2026-11-06 陷阱 B）：日志
             # 由 `read_halt_ex()` 按文件签名喊一次，这里每次决策都要说一句
             # （面板要看得见），两件事分层。
             reasons.append(halt_bad_msg(b))
@@ -980,11 +949,10 @@ class PolicyEngine:
         #       = **policy 的产量分带**，改的是**风险姿态倍率**；
         #   `pace_factor.*` = 风险档位倍率本身。
         # 三组互不影响；0.4 与 0.40、`health_min_samples` 与
-        # `health.min_samples` 长得像，是历史原因（r485 的 pacing 四档 + r1063 的
         # policy 分带各登记一次），不是同一份数据。
         # `warn` 在函数开头就建好了（停手那段也要用它收坏值提示），这里不再重建。
         pace_of = {st: _pace(st, plat, warn, dec) for st in STATES}
-        block_of = {lv: _block(lv, plat, warn, dec) for lv in ("human", "rotate")}
+        block_of = {lv: _block(lv, plat, warn, dec) for lv in ("human",)}
         sticky_of = {st: _sticky(st, plat, warn, dec)
                      for st in ("watch", "degraded", "rehab")}
         min_samples = _band("min_samples", plat, warn, dec)
@@ -1008,12 +976,10 @@ class PolicyEngine:
         # 跳过会让「掉登录」这件事从账本上消失，比多打几次更危险。
         wait = 0
         streak = 0
-        rotate = False
         if ll is not None:
             try:
                 wait = ll.wait_s(plat, now=ts)
                 streak = int(ll.rec(plat).get("streak") or 0)
-                rotate = ll.should_rotate(plat)
             except Exception:
                 pass
         if wait > 0:
@@ -1023,31 +989,23 @@ class PolicyEngine:
         # ---- 2. 风险分：与 riskscore 同一口径，不另算一套 ----
         #
         # 分工（刻意的）：**短时冷却归 `ChannelBreaker`**——它拿得到服务端的
-        # `Retry-After`，按真实配额退避；**本层只管长期姿态**（要不要停一整段、
-        # 要不要换身份、倍率给多少）。两层都去拦会过度降温，产量白掉。
-        score, level, dev = 0.0, "calm", False
-        # `identity_headers.enabled` 关掉 = 身份三件套（UA/移动 UA/TLS）**不再
-        # 套用**，那么"身份自检分/隐藏自检分"这两个信号也就不该参与打分——
-        # 拿一个"我们没在用的身份"去扣风险分，只会凭空把渠道说坏。
-        _ident_on = _on("identity_headers.enabled", plat)
+        # `Retry-After`，按真实配额退避；**本层只管长期姿态**（要不要停一整段、倍率给多少）。两层都去拦会过度降温，产量白掉。
+        score, level = 0.0, "calm"
         try:
             from core.riskscore import evaluate
             got = evaluate({
                 "statuses": list(statuses or []), "soft": soft,
                 "captcha": captcha, "login_wall": login_wall,
                 "login_fail_streak": streak,
-                "identity_score": identity_score if _ident_on else None,
-                "stealth_score": stealth_score if _ident_on else None,
                 "rate_pressure": rate_pressure,
                 # **渠道名必须带上**：`risk_bands` 的四个分界是可按渠道覆盖的
                 # （`crawler.strategy_overrides: {ctrip: {risk_bands.pause: 50}}`），
                 # `evaluate()` 拿不到 plat 就只能按全局值分档——界面/账本里
                 # `assess("ctrip")` 判 pause、本层同一分数判 slow，正是本项目
-                # 定义的「配了不生效」（复核 2026-11-06 Important 1）。这里就在
                 # `decide(self, plat, …)` 里面，渠道名在手边，没有理由不带。
                 "plat": plat,
             })
-            score, level, dev = got["score"], got["level"], got["device_driven"]
+            score, level = got["score"], got["level"]
             reasons.extend(got.get("reasons") or [])
         except Exception:
             pass
@@ -1056,11 +1014,11 @@ class PolicyEngine:
         # 「等人工过验证」处理（人档），而不是按风险分慢跑着继续试——自动尝试
         # 被关掉之后，再试一次就是把次数白送出去。
         if captcha and not _on("slider_attempt.enabled", plat):
-            if level not in ("human", "rotate"):
+            if level != "human":
                 level = "human"
             reasons.append("滑块自动尝试策略已关闭：遇挑战直接等人工过验证")
 
-        if level in ("human", "rotate"):
+        if level == "human":
             block = block_of[level]
             reasons.append("风险 %.0f（%s）：等人工过验证/重登" % (score, level))
             if block <= 0:
@@ -1070,13 +1028,13 @@ class PolicyEngine:
                 reasons.append("停手窗口策略已关闭：不自停，按最慢档继续")
                 return ChannelPolicy(plat, "degraded", True, 0.0,
                                      pace_of["blocked"], _hum(plat, 2.0),
-                                     True, rotate, reasons, score, ts,
+                                     True, reasons, score, ts,
                                      decisions=dec)
             if not two_way:
                 self._save_state(plat, "blocked", ts + block)
             return ChannelPolicy(plat, "blocked", False, ts + block,
                                  pace_of["blocked"], _hum(plat, 2.0),
-                                 True, rotate, reasons, score, ts,
+                                 True, reasons, score, ts,
                                  decisions=dec)
         # pause 档在**本层不关闸**：短时冷却归 ChannelBreaker（它拿得到
         # Retry-After），本层只把速度压到最慢一档。两层都拦会过度降温。
@@ -1090,7 +1048,6 @@ class PolicyEngine:
         # 停，哪怕这一轮的信号全空（例如程序刚重启、账本还没喂新信号）。
         # 只靠 riskscore 重算的话，信号一空就立刻放行——等于停手从来没发生。
         prev_state = str(prev.get("state") or "")
-        # **坏账本不许炸闸门**（复核 2026-11-06，与参数坏值同律）：这里原来是
         # `float(prev.get("until") or 0.0)`，手改成 `"until": "一小时后"` 就抛
         # `ValueError`；调用方 `crawlers/base.py::_policy_now` 是裸
         # `except Exception: return None`，`_policy_gate` 再把 `None` 当放行
@@ -1105,7 +1062,7 @@ class PolicyEngine:
                            % int((prev_until - ts) // 60 + 1))
             return ChannelPolicy(plat, "blocked", False, prev_until,
                                  pace_of["blocked"], _hum(plat, 2.0),
-                                 True, rotate, reasons, score, ts,
+                                 True, reasons, score, ts,
                                  decisions=dec)
 
         # ---- 4. 恢复期：blocked 刚到期，先慢跑一轮，成功一次就转正 ----
@@ -1116,7 +1073,7 @@ class PolicyEngine:
                 self._save_state(plat, "rehab", ts + sticky_of["rehab"])
             return ChannelPolicy(plat, "rehab", True, 0.0, rehab_pace,
                                  _hum(plat, 1.5), True,
-                                 rotate, reasons, score, ts,
+                                 reasons, score, ts,
                                  decisions=dec)
 
         # pause 档在**本层**不关闸（短时冷却归熔断器），但要压到最慢一档；
@@ -1140,11 +1097,6 @@ class PolicyEngine:
             reasons.append("产量下界 %.2f（%d 样本）：有余量，可加频" % (lo, n))
         elif n and n < min_samples:
             reasons.append("产量样本 %d <%d，不据此调整" % (n, min_samples))
-
-        # 设备项占主导但还没到 human 档：提前提示换身份（不自动）
-        if dev and not rotate and score >= 45:
-            rotate = False
-            reasons.append("命中项以设备为主：降到 pause 前建议评估换身份")
 
         # 登录退避在场：至少降一档速，并且下次必须先预热（会话没养熟别打深链）
         if wait > 0 and state == "healthy":
@@ -1179,7 +1131,7 @@ class PolicyEngine:
                          or state != "healthy")
         return ChannelPolicy(plat, state, True, 0.0, pace,
                              _hum(plat, 1.5 if state != "healthy" else 1.0),
-                             need_warm, rotate, reasons, score, ts,
+                             need_warm, reasons, score, ts,
                              decisions=dec)
 
     # ---------- 便捷 ----------

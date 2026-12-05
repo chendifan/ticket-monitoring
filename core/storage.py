@@ -12,27 +12,22 @@ from .models import CAL_PATH_FAMILY, PRICE_MIN, FlightPrice
 
 # ---------------------------------------------------------------- 维度归属
 #
-# r1063 T15：账本行只记 `entry_path`（入口通路名）与航线，**没有维度列**。
 # 而「成功率保护（自动降频）」要能按维度独立生效（日历烂不该把整家渠道
-# 一起降频），就必须给每行归一个维度。这里用唯一的、可复现的映射，
 # 不新增列、不改抓取口径——改抓取口径会让历史行与新行两套语义。
 #
 # 口径与 `core/channels.py::DIMENSIONS` 对齐：
-#   calendar  ← 日历 / 窗历 / app-calendar（各家的价格日历入口）
-#   round_trip← 往返 / TRIP / app-roundtrip
+#   calendar  ← 日历 / 窗历（各家的价格日历入口）
+#   round_trip← 往返 / TRIP
 #   multi_city← 多程
-#   low_fare  ← low-fare（App 低价机票发现源）
+#   low_fare  ← low-fare（低价机票发现源）
 #   detail    ← 其余全部（PC / H5 / H5/API / API / QUERY / 航班明细 /
-#               app-list / app-route / app-city* / app-date / app-search …）
 # 说明：`domestic`/`intl` 是**域**不是维度，已由 `path_stats` 的 `scopes`
 # 单独给出；维度与域是两个正交轴，别混。
 _DIM_OF_PATH = {
     "日历": "calendar",
     "窗历": "calendar",
-    "app-calendar": "calendar",
     "往返": "round_trip",
     "TRIP": "round_trip",
-    "app-roundtrip": "round_trip",
     "多程": "multi_city",
     "low-fare": "low_fare",
 }
@@ -272,8 +267,6 @@ class PriceStorage:
                 "http_status INTEGER DEFAULT 0, rows INTEGER DEFAULT 0,"
                 "note TEXT, evidence_level TEXT,"
                 "attempt_id TEXT NOT NULL DEFAULT '',"
-                # r1063 T226：**通路级耗时**。`path_note(ms=...)` 一直在采，
-                # 但落库没有这一列 → 以前只能靠"相邻记录时间差"猜，误判过。
                 "elapsed_ms INTEGER NOT NULL DEFAULT 0)")
             pcols = {r[1] for r in c.execute(
                 "PRAGMA table_info(fetch_paths)")}
@@ -299,7 +292,6 @@ class PriceStorage:
                           at=""):
         """记录一次干预及其结果（成功/失败、前后状态、耗时）。
 
-        返回是否真的写进去了（r612）。所有调用点都是
         `try: save_intervention(...) except Exception: pass`——账本写失败
         （只读库、表缺失、锁超时）会**静默**消失，界面表现成「这次干预
         没发生过」，而干预恰恰是最需要事后可溯源的一类操作。
@@ -335,7 +327,6 @@ class PriceStorage:
           前 24h：干预前同窗口的路径成功率
           后 24h：干预后到现在的路径成功率（样本不足如实返回 None）
 
-        分域对比（r512）：渠道级数字答不出「国际自检之后**国际通路**
         恢复没有」——国内正常、国际全挂时，渠道级 before/after 都接近
         1.0，看起来这次干预毫无意义。而自检按钮本来就是按域点的。
         因此当这次干预的 `scope` 是 dom/intl 时，额外给出该域的
@@ -348,7 +339,6 @@ class PriceStorage:
             # 拿它当分界会把用户上一次手动干预的前后对比冲掉——而
             # 「我手动救过之后好了没有」正是这个接口要回答的。
             #
-            # 策略变更（`strategy_*`，r1063 T6）同理，而且更险：它既不是
             # 人「救了一次」，也不是程序「自己跳了闸」，它是**参数被改了**。
             # 拿它当分界，面板就会说「本次干预：把开关关掉 → 成功率 0%」，
             # 读起来像一次失败的人工抢救；而真正的上一次自检被顶掉了。
@@ -364,7 +354,6 @@ class PriceStorage:
                 return {"ok": True, "platform": platform, "has": False}
             at = str(iv["at"] or "")
             sc = str(iv["scope"] or "").strip().lower()
-            # 分域判定单源（r618）：趋势、scope_before/after 共用这一份，
             # 与 path_stats / intervention_success_rate 同一个函数。
             try:
                 from core.intl import is_intl_route as _is_intl
@@ -383,7 +372,6 @@ class PriceStorage:
                 "fetched_at < ? AND fetched_at >= datetime(?, ?)",
                 (str(platform), at, at,
                  "-%d hours" % max(1, int(hours))))
-            # 干预后也只取同样长的窗口（r610）：原先写 `fetched_at >= ?`
             # 一路统计到**现在**，干预越久样本越多——实测「干预后 24h 全成功、
             # 之后 8 天全失败」被算成 1/100=10%，读作「这次干预没用」，
             # 而它其实当场就生效了。两段必须同窗口才可比。
@@ -392,10 +380,8 @@ class PriceStorage:
                 (str(platform), at, at, "+%d hours" % max(1, int(hours))))
             # 一致性不是"一次性通了"，而是"之后还一直通"。给出
             # 干预后每 30 分钟窗口的成功率序列，供面板画小趋势/判断回落。
-            # 分域口径（r618）：这次干预是针对 dom/intl 的，趋势就必须是
             # 那个域的——否则「本次干预针对：国际域 0%（4）→ 0%（4）」
             # 下面会挂着国内每窗 100% 的趋势，`regressed` 也跟着国内的
-            # 好坏翻。与 r512 的 scope_before/scope_after 同一分域函数。
             want_intl = (sc == "intl") if sc in ("dom", "intl") else None
             trend = []
             try:
@@ -447,7 +433,6 @@ class PriceStorage:
                    "before": before, "before_n": bn,
                    "after": after, "after_n": an,
                    "trend": trend, "regressed": regressed}
-            # 采集是否已经停了（r514）：`after is None` 有两种完全不同的原因——
             # 「刚干预完，还没轮到采集」和「采集压根没在跑」。真实库 10-29
             # fliggy 重登 103 次、`after_n` 恒为 0，而当天 fetch_paths 一条
             # 都没有（最后一条停在 10-28 14:34）。面板只写「干预后还没有新
@@ -463,7 +448,6 @@ class PriceStorage:
                 _last_at = ""
             out["last_sample_at"] = _last_at
             # 时间解析复用 pacing 的那一份（同一格式、同一异常口径），
-            # 不在这里再造一套 strptime。**不要在这里吞异常**（r514 踩过）：
             # 本模块原先没有 `import time`，`except Exception` 把 NameError
             # 一起吞掉，`_age_h` 恒为 0，`stalled` 永远是 False——功能上线
             # 即静默失效，而测试只看「字段存在」时会全绿。
@@ -477,7 +461,6 @@ class PriceStorage:
                 _last_at and _last_at < at and _age_h >= 2)
             out["stalled_hours"] = (round(_age_h, 1)
                                     if out["stalled"] else None)
-            # 分域前后对比（r512）：只在这次干预的 scope 确实是域时才给。
             # 判定用 is_intl_route —— 与 path_stats 的分域口径同源。
             if sc in ("dom", "intl"):
                 want = (sc == "intl")
@@ -528,22 +511,18 @@ class PriceStorage:
         几次真的把渠道救回来了」——这正是决定优先按哪个钮的依据。
 
         判据（只用时间先后，不做语义猜测）：
-          对每次人工干预 I（排除 auto_*，也排除 r1063 T6 的 strategy_*），
           生效窗口为
           [I.at, 同渠道下一次人工干预) ∩ [I.at, I.at+N 小时]。窗口内出现
           ok/calendar 路径样本即记为有效（healed）。
-          右界必须有 N 小时封顶（r611）：判定是 `any(ok)`，窗口越宽越容易
           命中某次偶然成功——实测「干预后 24h 全失败、20 天后偶然成功」
           被记为 healed=1 / rate=1.0，成功率被系统性高估。
         窗口内**一条路径样本都没有**时不计入分母：干预刚做完还没采集，
         不是失败，只是还不能判断——算成失败会把成功率压成噪声。
 
-        但**也不能整条丢掉**（r506）：真实库 10-29 有 92 次重登、当天
         零条采集样本，旧实现直接把 relogin 从结果里抹掉——面板只剩
         「自检 / 解除」，用户无法区分「没按过重登」与「按了但还判不了」。
         这类窗口单独计入 `unjudged`，由界面明说「尚无采集样本」。
 
-        作用域维度（r511）：账本早就分域记了 `scope`（实测 probe 有
         **intl 7 次 / dom 2 次**），但这里只按动作聚合，于是答不出
         「国际自检救回几次、国内自检救回几次」——而面板上的自检按钮
         恰恰是按域选的（自动/国内/国际），操作者需要知道该选哪一域。
@@ -568,7 +547,6 @@ class PriceStorage:
                 "WHERE fetched_at >= ? ORDER BY platform, fetched_at",
                 (oldest,)).fetchall()
         by_plat = {}
-        # 分域判定要的航线，按 (渠道, 采样时刻) 索引（r617）。同一渠道同一
         # 秒可能有多条不同航线，这里保留第一条即可：只用来判断「这条样本
         # 属国内还是国际」，而一次采样在分域上不会自相矛盾。
         route_of = {}
@@ -580,7 +558,6 @@ class PriceStorage:
             route_of.setdefault(
                 (plat_k, ts_k),
                 (str(s["from_city"] or ""), str(s["to_city"] or "")))
-        # 与 path_stats / intervention_effect 同一个分域口径（r512 同源）。
         try:
             from core.intl import is_intl_route as _is_intl
         except Exception:
@@ -612,7 +589,6 @@ class PriceStorage:
             rows = by_plat.get(plat) or []
             for i, (at, act, scope) in enumerate(seq):
                 end = nxt[(plat, i)]
-                # 窗口右边界还有「干预后 N 小时」（r611）：原实现最后一次
                 # 干预的 end 为空，窗口一路延伸到 now——而判定是
                 # `any(ok)`，「窗口里有任意一次成功就算治好」。实测
                 # 「干预后 24h 全失败、20 天后偶然成功一次」被记为
@@ -626,7 +602,6 @@ class PriceStorage:
                 win = [(ts, st) for ts, st in rows
                        if at <= ts < right]
                 d = out.setdefault(act, _new_with_scopes())
-                # 作用域子表（r617）：dom/intl 是**航线域**，判定必须只看
                 # 该域的样本。原实现直接把渠道级的 win 记进子表，于是
                 # 「国际自检」与「国内自检」拿到的是同一份数字——国内全绿、
                 # 国际全红时两个域都报 100%，而面板正是靠这两个数决定
@@ -673,7 +648,6 @@ class PriceStorage:
 
         def _finish(x):
             x["rate"] = (round(x["healed"] / x["n"], 4) if x["n"] else None)
-            # 可靠性标记（r486）：n=1 时的 1.0 与 n=12 时的 1.0 不是一回事。
             # 面板已按 n<3 只说「样本不足」，但 API 直接吐 1.0 会让任何
             # 别的消费方（脚本/推送/二次开发）当真。这里显式标注，
             # 让「能不能引用这个比率」成为数据自带的事实，而不是调用方的约定。
@@ -706,9 +680,7 @@ class PriceStorage:
         **healed/unhealed 复用 `intervention_success_rate()` 的同一条判据**，
         不另造第二套成功标准（造第二套的后果是面板与溯源对不上）：
         以这条策略干预为起点，右界 = 同渠道**下一次人工干预**（且封顶 N 小时，
-        r611），窗口内出现 ok/calendar 路径样本即 healed。窗口内**零样本**记
         `unjudged`，不记 unhealed——干预刚做完还没采集样本，不是失败
-        （r506 同一条裁决；算成失败会把成功率压成噪声）。
 
         因此 `healed + unjudged + unhealed == interventions`：
         `interventions` 是「动过几次」（与判不判得了无关），后三个才是结果拆分。
@@ -928,7 +900,6 @@ class PriceStorage:
                     "rate": 0.0, "rate_excl_empty": 0.0,
                     "detail_rate": 0.0, "last_at": "", "last_ok_at": "",
                     "last_login_at": "", "login_since_ok": 0,
-                    # 最后一次**非空**原因（`fetch_paths.note`，r1063 T76）
                     "last_why": ""}
 
         def bump(node, status, last):
@@ -964,7 +935,6 @@ class PriceStorage:
                 node["login"] = int(node.get("login") or 0) + 1
                 node["login_since_ok"] = int(
                     node.get("login_since_ok") or 0) + 1
-                # 最近一次登录墙时间（r479）：重登后要判断「这次墙是不是
                 # 重登之前的旧账」。只按计数会永远停在 login（24h 窗口里
                 # 的旧行不会消失），用户刚登完又被要求再登一次。
                 if last > str(node.get("last_login_at") or ""):
@@ -984,7 +954,6 @@ class PriceStorage:
             node["detail_rate"] = (round(node["detail_ok"] / node["attempts"], 4)
                                    if node["attempts"] else 0.0)
             # 售罄空结果不是"路径坏了"：分母里剔除 empty，避免把真无票
-            # 误判成路径劣化，进而错误降频整家渠道。unsupported 同理
             # （渠道能力边界，不是失败）。
             _den = max(0, node["attempts"] - node["empty"]
                        - int(node.get("unsupported") or 0)
@@ -1020,13 +989,11 @@ class PriceStorage:
             node.setdefault("dims", {})
             node["paths"].setdefault(path, new_path())
             node["scopes"][scope]["paths"].setdefault(path, new_path())
-            # 维度级节点（r1063 T15）：与域节点同形、共用同一套 bump/finish，
             # 这样「日历烂、明细好」能在降频决策里分开，不会整家一起降。
             dim = dim_of_path(path)
             node["dims"].setdefault(dim, new_node())
             node["dims"][dim]["paths"].setdefault(path, new_path())
             bump(node, st, last)
-            # 原因（r1063 T76）：只记**最后一次非空** note——成功行没有原因，
             # 不能把上一条失败原因抹掉，否则面板上"为什么"一闪就没了。
             n_why = str(r["note"] or "").strip()
             if n_why:
@@ -1069,9 +1036,7 @@ class PriceStorage:
                 elif q["calendar"]:
                     target["query_calendar_only"] += 1
 
-        # 「在用路径」口径（r406）：退役的旧通路不该拖低渠道健康度。
         #
-        # 背景：同程 r384 把国际通路从「日历」换成「窗历」后，旧「日历」
         # 恒 444 但 24h 窗口里仍留着 35 次历史查询（全部失败）。渠道查询
         # 成功率因此显示 63.5%，而**在用的两条路（窗历 54/54、H5 7/7）
         # 都是 100%**——一个已经不存在的入口，把一条健康的渠道说成了
@@ -1083,12 +1048,10 @@ class PriceStorage:
         #                  ③ Q 在窗口内有过成功（确实接住了活）。
         #
         # ① 是关键：只要 P 还在出数，无论 Q 多新，P 都没退役。
-        # 第一版漏了这条，把**携程 PC（24h 成功 129 次）**误判成淘汰——
         # 它只是最近一次尝试比 H5 早几分钟而已。
         def _retired_on(plat=""):
             """退役口径策略是否生效（`retired_path.enabled`，缺省 True）。
 
-            r1063 T12c：关掉 = **不做退役剔除**——被淘汰的旧通路重新计入健康度
             （用户可能认为"这条通路还在用，别帮我排除"）。开关只有"处置"的
             语义，台账照记：`retired_paths` 仍然算得出来，只是不再用于"在用
             口径"（见下面的赋值：关掉时 dead 为空 → query_rate_live 回原口径）。
@@ -1175,7 +1138,6 @@ class PriceStorage:
             finish(node)
             for sc in (node.get("scopes") or {}).values():
                 finish(sc)
-            # 维度级节点同样过 finish（r1063 T15）：`dims` 的 rate / query_rate
             # 与渠道级、域级同源同算法，避免第二套统计口径。
             for dn in (node.get("dims") or {}).values():
                 finish(dn)
@@ -1194,9 +1156,7 @@ class PriceStorage:
                 target["query_attempts_live"] = (
                     (live or {}).get("query_attempts")
                     if live else target.get("query_attempts"))
-        # 不限窗口的最近样本时刻（r516）：`last_at` 只统计窗口内的记录，
         # 当整个窗口为空（采集停了很久）时 out 甚至是**空 dict**——于是
-        # 「采集停了」会被误判成「新装、还没有第一轮」。这里单独查一次
         # 全表 MAX，并**同时覆盖窗口内没有记录的渠道**（全红场景）。
         try:
             with self._conn() as c2:
@@ -1253,15 +1213,12 @@ class PriceStorage:
                     evidence[(r["platform"], r["entry_path"],
                               r["path_status"], r["from_city"] or "",
                               r["to_city"] or "")] = dict(er)
-        # 历史行用旧口径写进库（444 曾被记成 login）。证据自证：
         # note 含 444/非法链接/202 的 login 行实际是会话软拒，展示时按
         # soft 归类，避免"登录态失效×53，证据却是 code=444"的自相矛盾。
-        # 同理"原站无符合条件的航班"在 r382 已判 empty（真无票不是登录
         # 失效），历史 login 行按 empty 展示——否则复发面板会把 40 次
         # 无票说成"登录失效（需人工）"，把用户推去做无用重登。
         _SOFT_NOTE = ("444", "非法链接", "202")
         _EMPTY_NOTE = ("无符合条件的航班", "未查询到", "没有查询到")
-        # r385 受控 A/B 定谳：1999 单次是"间歇放行"，同会话未重登即自愈
         # ——历史 login 行证据写的是 1999 的，展示时按 soft 归类。否则面板
         # 一直挂"登录态失效（需人工）"催人去重登，而那条路 1.5 分钟自愈。
         _SOFT_1999 = ("1999",)
@@ -1327,7 +1284,6 @@ class PriceStorage:
         # - empty/unsupported 不算"仍在失败"：真无票与能力边界本来就
         #   不是故障，否则"登录墙→修好→连续几轮真无票"会永远显示需人工。
         # - 用 id 而非时间：一轮多行常落在同一秒，秒级分不出先后。
-        # - **日历族按族匹配**（r395）：同程国际 r384 把通路从「日历」
         #   换成「窗历」（新入口名），按字面 entry_path 精确匹配时，旧
         #   「日历」的失败组永远等不到「窗历」的成功——4 条国际航线会
         #   永久挂「需人工」，而数据其实每轮都在。族内只认同一业务通路
@@ -1368,10 +1324,8 @@ class PriceStorage:
         只取有起飞/到达时刻的行：日历价不是航班明细，拿它当基线会让
         重启后的首轮误以为"明细已经采过"。
 
-        **往返行不算单程明细**（r805w）：`flight_prices` 没有 tripType
         列，往返契约只落在 `extra[].tripType='RT'` 上。此前这里不分口径，
         同一天既有单程 ¥500 又有往返 ¥1200 时，本函数会选中**较新的
-        往返价**当作单程明细基线（受控实验复现过），重启后就以为单程
         已经采过了。这里按 extra 里的 tripType 排除往返行——往返有自己的
         查询键（带返程日），不该顶替单程的 TTL。
         """
@@ -1394,7 +1348,6 @@ class PriceStorage:
                 ("-%d hours" % hours,)).fetchall()
         return [dict(r) for r in rows]
 
-    # 原始明细行的保留天数（r392）。所有读取方都在 168h（7 天）内：
     # `report._rounds(hours=168)` 走势、`latest_prices(24*7)` 重启 TTL
     # 基线、`recent_platform_flights(hours<=6)` 补位。更长的走势窗由
     # `price_daily` 日桶承载（400 天）。此前 purge 用 14 天，实测库里
@@ -1490,10 +1443,10 @@ class PriceStorage:
             # 万级以内）；桶内序=fetched_at→行→元素位（open/close 语义）
             # `extra` 有两种形态，必须都吃：
             #   · 浏览器渠道 —— JSON **数组**，逐元素展开（每元素一个候选价）；
-            #   · App 渠道   —— JSON **对象**（{"calendar":false,"source":…}），
+            #   · 元数据形态 —— JSON **对象**（{"calendar":false,"source":…}），
             #     只是元数据，价格在 price 列。
             # 直接 `json_each(fp.extra)` 遇到对象会让整条 SQL 抛
-            # `malformed JSON`，于是 App 采到的行一行都进不了日桶
+            # `malformed JSON`，于是这类行一行都进不了日桶
             # ——采集正常、面板永远没数。这里按 json_type 分流。
             rows = c.execute(
                 """SELECT CASE WHEN json_valid(fp.extra)
@@ -1519,7 +1472,6 @@ class PriceStorage:
                     ORDER BY fp.fetched_at, fp.id, je.key""",
                 (from_city, to_city, depart_date,
                  f"{day} 00:00:00", f"{day} 23:59:59")).fetchall()
-            # 口径互斥（r805y）：同一 (航线,日期,聚合日) 里**单程与往返
             # 绝不混桶**——混了 hi/close 会被抬到往返价（受控实验：单程
             # 500 + 往返 1200 → close 1200）。但也不能一律排除往返：
             # 只配置了往返的航线会整片空盘（同日实测两表皆 0 行）。
@@ -1532,7 +1484,7 @@ class PriceStorage:
                     price = float(raw_price)
                 except (TypeError, ValueError):
                     continue   # 元素缺合法 price 不参与聚合（宁缺勿错）
-                # 价格带下限是聚合层的硬边界：优惠券/占位价（如 app_qunar
+                # 价格带下限是聚合层的硬边界：优惠券/占位价（实测见过 ¥20）
                 # ¥20）不得成为日桶 lo/close，把整段走势拉成假低价。
                 if price < PRICE_MIN:
                     continue
@@ -1580,7 +1532,6 @@ class PriceStorage:
                  day + " 00:00:00", nxt + " 00:00:00")).fetchall()
             if not rows:
                 return
-            # 口径互斥（r805y，与 refresh_daily 同律）：按航班身份分桶时，
             # 同一班机的单程价与往返总价会撞进同一个 key（受控实验：
             # close 从 500 被抬到 1200）。但一律排除往返会让只配往返的
             # 航线整片空（实测 0 行）。取法：有单程行就只用单程行；

@@ -39,22 +39,11 @@ ERR_CODES: Dict[str, dict] = {
     "50003": {
         "kind": "hard_block",
         "cn": "携程：环境存在风险",
-        "why": ("携程对「账号 × 设备类别」做画像。两台不同模拟器、不同指纹、"
-                "同一 IP 实测都是 50003——换身份 ≠ 换设备类别，所以换皮不解决。"),
-        "acts": ["改走浏览器通路（PC / H5）",
+        "why": ("携程按「账号 × 环境」做画像：同一账号换浏览器指纹、换出口 IP"
+                "实测仍 50003——指纹层改不动账号层的判定。"),
+        "acts": ["用 PC / H5 通路重试一次就停",
                  "停该渠道并进入冷却，别再按小时重试",
-                 "核对设备指纹自洽性（机型/ABI/GPU 是否自相矛盾）"],
-        "doc": "docs/APP_CHANNELS.md",
-    },
-    "x2VW8": {
-        "kind": "challenge",
-        "cn": "飞猪：阿里 NC 滑块判机器",
-        "why": ("App 内滑块用单段直线 `input swipe` 会被判定为机器，"
-                "回报 error:x2VW8；要走变速轨迹（appvcode）才可能过。"),
-        "acts": ["用变速轨迹重试一次（只一次）",
-                 "切 H5 / PC 通路继续拿数",
-                 "仍不过就停手，等冷却后再人工拖一次"],
-        "doc": "crawlers/app_base.py",
+                 "核对 UA 与 TLS 指纹是否自相矛盾"],
     },
     "710114": {
         "kind": "login_wall",
@@ -72,7 +61,6 @@ ERR_CODES: Dict[str, dict] = {
         "why": ("userBaseInfo 在匿名态返回 ret=False / errcode=22032，登录态是 200。"
                 "这是登录态探测，不是故障。"),
         "acts": ["网页端已停服，不要再登网页",
-                 "要数据请走 App 通路（app_qunar）",
                  "不要反复探测——探测本身也是风控负担"],
         "doc": "crawlers/qunar.py",
     },
@@ -84,16 +72,6 @@ ERR_CODES: Dict[str, dict] = {
                  "改走 H5/API 通路",
                  "持续出现就按登录墙核验一次"],
         "doc": "core/channel_matrix.py",
-    },
-    "安全容器": {
-        "kind": "hard_block",
-        "cn": "阿里：安全容器白屏",
-        "why": ("App 被切到 ContainerActivity 白屏——这是硬风控处置，"
-                "不是页面改版，重试无用。"),
-        "acts": ["停手，等冷却窗口",
-                 "改走浏览器通路",
-                 "记录证据后交给人工判断是否换设备"],
-        "doc": "core/pacing.py",
     },
     "实名核验": {
         "kind": "hard_block",
@@ -131,7 +109,7 @@ def explain(text: str) -> dict:
                 "matched": raw[:120]}
     return {"code": None, "kind": "unknown", "kind_cn": "未收录的错误码",
             "cn": "这个错误码还没有人翻译过",
-            "why": ("先按下方三个动作做：不要连点、不要换身份重试；"
+            "why": ("先按下方三个动作做：不要连点、不要换浏览器配置重试；"
                     "把原始错误串连同时间贴进 issue，我们再补表。"),
             "acts": ["保持现场（别清缓存、别重登）",
                      "复制完整错误串与时间到 issue",

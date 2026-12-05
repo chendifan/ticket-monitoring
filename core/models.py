@@ -1,18 +1,8 @@
 """数据模型"""
-import os
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
 
 
-def render_dir() -> str:
-    """图表渲染 PNG 的落盘目录。测试/自检经 TM_RENDER_DIR 重定向出
-    仓库（与 PUSH_HISTORY_FILE 同律：显式重定向永远放行，默认行为
-    不变）——渲染写点硬编码相对路径曾把测试图表落进生产 data/。"""
-    return os.environ.get("TM_RENDER_DIR") or "data"
-
-
-# 「只出价、不证明细」的日历族通路名。同程国际 r384 由「日历」换成
 # 「窗历」——同一条业务通路的新入口名。任何按入口名做账的地方（路径
 # 统计的族抑制、复发账的恢复判定）都必须按族看，否则换名当刻旧账就
 # 永远配不上新成功。判据是通路语义（有无航班号/时刻），不是渠道。
@@ -72,11 +62,9 @@ class Route:
 
 
 # 价格带单源：取数链五处（爬虫接受带/曲线 _rounds/日报池/
-# 各渠道最低/查现价选台）曾三套并存（100–50000 / 300–50000 / 0<p≤50000
 # 无下界），「图上的最低」可系统性高于「列表的最低」——统一对齐爬虫端
 # 100–50000（<100 的真实国内航价几乎不存在，且生产行本就先过爬虫带）。
 # 勿单侧改值：跨端同带是「曲线与列表含义一致」的底线约束。
-# 国际档（r325，INTL_DESIGN §1.3）：长途经济舱全档+高档舱低价窗越
 # 国内带上界，国际航线（任一端国际，core.intl 自动判定）上界放宽到
 # 200000——带过滤只挡垃圾价不挡真实国际票价；共享消费端（report/
 # webui/alerter/main 的带过滤）一律走 price_band_ok 单源，勿再裸写

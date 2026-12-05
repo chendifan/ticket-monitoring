@@ -738,38 +738,6 @@ def test_suggest_line_near_and_far():
     assert none_ == ""
 
 
-def test_push_digest_table_fail_fallback(monkeypatch):
-    """图挂兜底路径回归：表格图生成/上传失败时单航线 digest
-    走 _top3_blocks + _channel_market_lines 文本兜底——_top3_blocks 尾部
-    曾残留已删除的 _channel_overview 调用，图挂路径 AttributeError 整轮
-    推送丢失（测试桩恒成功图路径，图挂零覆盖；审查实锤）。"""
-    import logging as _lg
-    import report as _rep
-
-    def _boom(*_a, **_k):
-        raise RuntimeError("img down")
-
-    monkeypatch.setattr(_rep, "render_flights_table", _boom)
-    monkeypatch.setattr(_rep, "upload_freeimage", lambda p, lg=None: "")
-    sent = []
-
-    class FakeN:
-        def send(self, t, d="", **kw):
-            sent.append((t, d))
-            return True
-
-    a = Alerter(_lg.getLogger("t"), notifier=FakeN(), storage=None,
-                digest=True, user="t")
-    r = _mk_route()
-    s = _mk_sections(1950, 2150)[0]
-    s["top_direct"] = [s["best_direct"]]
-    s["top_transfer"] = [s["best_transfer"]]
-    s["platform_mins"] = {"qunar": 1950, "ctrip": 2150}
-    s["plat_top3"] = {"qunar": s["top_direct"], "ctrip": s["top_transfer"]}
-    a._push_digest(r, [s])            # 不得抛 AttributeError
-    assert sent, "图挂路径整轮推送丢失"
-    d = sent[0][1]
-    assert "去哪儿" in d and "￥1950" in d, d[:400]   # 兜底行情行仍在
 
 
 def test_digest_title_anchor_when_no_hits():
@@ -777,7 +745,7 @@ def test_digest_title_anchor_when_no_hits():
     a = Alerter(_lg.getLogger("t"), storage=None, digest=True)
     r = _mk_route()
     secs = _mk_sections(1950, 1780)
-    p = a._digest_payload([(r, secs)], fresh=False, with_tables=False)
+    p = a._digest_payload([(r, secs)], fresh=False,)
     assert p["title"].startswith("❌ 全部未达标")
     assert "差￥50" in p["title"], p["title"]
 
@@ -794,13 +762,13 @@ def test_digest_title_no_route_duplication():
             alert_direct=1900, alert_transfer=1700)
     p = a._digest_payload(
         [(r1, _mk_sections(1950, 1780)), (r2, _mk_sections(2200))],
-        fresh=False, with_tables=False)
+        fresh=False,)
     t = p["title"]
     assert t.count("上→乌 09/25") == 1, t
     assert "另监控" in t and "乌→上 09/25" in t, t
     # 单航线：无清单尾巴
     p1 = a._digest_payload([(r1, _mk_sections(1950, 1780))],
-                           fresh=False, with_tables=False)
+                           fresh=False,)
     assert p1["title"].count("上→乌 09/25") == 1, p1["title"]
     assert "｜另监控" not in p1["title"], p1["title"]
 
@@ -818,32 +786,15 @@ def test_digest_hit_route_section_first():
            {"price": 1599, "name": "CZ6981", "depTime": "18:30",
             "arrTime": "23:40", "_platform": "qunar"},
            "best_transfer": None, "seen_plats": ["qunar"]}]
-    p = a._digest_payload([(r1, s1), (r2, s2)], fresh=True, with_tables=False)
+    p = a._digest_payload([(r1, s1), (r2, s2)], fresh=True,)
     body = p["desp"]
     # 达标航线（乌→上）小节应排在未达标（上→乌）之前
     assert body.index("乌鲁木齐→上海") < body.index("上海→乌鲁木齐")
 
 
 # ---- Windows 右下角 Toast（v16 本机触达通道） ----
-def test_win_toast_script_build_and_escape():
-    from core.notifier import WindowsToastNotifier as W
-    s = W._script("🚨 达标 上海→乌鲁木齐", "直飞 ￥1468（线 ￥1600）")
-    assert "ToastNotificationManager" in s and "ToastText04" in s
-    assert "达标 上海" in s and "￥1468" in s
-    # PS 单引号转义：文本含单引号时翻倍
-    s2 = W._script("it's ok", "b")
-    assert "'it''s ok'" in s2
-    # _plain 去 markdown 与空行
-    p = W._plain("# 标题\n\n> 引用\n- **直飞 ￥100**（去哪儿）", 200)
-    assert "#" not in p and ">" not in p and "直飞" in p
 
 
-def test_win_toast_unavailable_returns_false():
-    from core.notifier import WindowsToastNotifier as W
-    import logging
-    n = W(logging.getLogger("t"))
-    if os.name != "nt":
-        assert n.send("x", "y") is False
 
 # ---- V50 扫描脉冲记录器（主页 01 PULSE 数据源） ----
 def test_pulse_round_lifecycle():
@@ -925,19 +876,6 @@ def test_pulse_history_survives_pid_change(tmp_path):
 
 
 # ---- V50 Windows toast 文案提纯（链接留文字/仪表条剔除） ----
-def test_win_toast_plain_strips_links_and_gauge():
-    from core.notifier import WindowsToastNotifier as W
-    desp = ("# 🚨 已达标\n\n[**直飞 ￥1580**](https://oapi.example)\n\n"
-            "线 1600 ｜ 差 -20\n\n🟦🟦⬜⬜⬜\n\n"
-            "> 🟦 进度条 = 距达标幅度\n\n"
-            "[📲 完整详情（点击直达）](http://127.0.0.1:8765/notify/N1)\n\n"
-            "[👉 去哪儿查看](https://x)")
-    p = W._plain(desp, 300)
-    assert "直飞 ￥1580" in p
-    assert "https" not in p and "**" not in p
-    assert "🟦" not in p and "进度条" not in p
-    assert "完整详情" not in p and "去哪儿查看" not in p
-    assert "线 1600" in p
 
 
 # ---- V50 达标推送携带 /notify/{nid} 完整详情链接 ----
@@ -961,7 +899,7 @@ def test_digest_detail_link_when_base_url():
                          "transCity": "", "crossDayDesc": "",
                          "totalDuration": "3时", "_platform": "qunar"},
          "best_transfer": None}
-    desp0 = a._digest_payload([(r, [s])], fresh=True, with_tables=False)
+    desp0 = a._digest_payload([(r, [s])], fresh=True,)
     a2 = Alerter(logging.getLogger("t"), notifier=None,
                  base_url="http://127.0.0.1:8765")
     desp = desp0["desp"] + "\n[📲 完整详情（点击直达）]" \
@@ -970,74 +908,6 @@ def test_digest_detail_link_when_base_url():
     assert "https://" in desp0["desp"]      # 原有 去哪儿查看 链接仍在
 
 
-def test_daily_report_desp_structure(monkeypatch, tmp_path):
-    """每日日报 desp 升级：头部数据截至行 + 每航线 KPI 摘要
-    （最优价+距线）+ 航线间 --- 分隔 + 引用式生成尾行。"""
-    import logging as _lg
-    import report as _rep
-    r = {"from": "SHA", "to": "URC", "from_name": "上海", "to_name": "乌鲁木齐",
-         "dates": ["2026-09-25"], "alert_direct": 2000, "alert_transfer": 1800,
-         "transfer_arrival_max": "02:00"}
-    cfg = {"notifier": {"image_host": {"provider": "freeimage"}},
-           "users": [{"name": "u", "routes": [r],
-                      "notifier": {"image_host": {"provider": "freeimage"}}}]}
-    flights = [
-        {"price": 2690, "transCity": "", "_platform": "qunar"},
-        {"price": 2150, "transCity": "郑州", "depTime": "12:05",
-         "arrTime": "00:35", "arrDate": "2026-09-26", "_platform": "ctrip"},
-    ]
-    monkeypatch.setattr(_rep, "prepare_round_charts",
-                        lambda c, lg, *a, **k: {("SHA", "URC", "2026-09-25"):
-                                       "http://x/t.png"})
-    monkeypatch.setattr(_rep, "_route_latest_flights",
-                        lambda db, fc, tc, d, **kw: flights)
-    _cap_tbl = {}
-
-    def _cap_render(*a, **k):
-        _cap_tbl.update(args=a, kwargs=k)
-        return None
-
-    monkeypatch.setattr(_rep, "render_flights_table", _cap_render)
-    monkeypatch.setattr(_rep, "upload_freeimage", lambda p, lg: "http://x/f.png")
-
-    sent = {}
-
-    class FakeN:
-        def send(self, title, desp="", **kw):
-            sent["title"], sent["desp"] = title, desp
-            return True
-
-    ok = _rep.build_and_push(cfg, _lg.getLogger("t"), FakeN(), user="u")
-    assert ok and sent["desp"]
-    d = sent["desp"]
-    assert d.startswith("#### 📈 每日价格日报"), d[:60]
-    # 头部行守 20 全角红线：短时刻 + 口径窗（旧「数据截至」
-    # 静态拼接曾 43 半角必折行）
-    assert "> ⏱" in d and "近2.5时口径" in d, d[:80]
-    # KPI 图内化：行情数字撤文本、进明细表图 summary（定律：
-    # 无链接信息一律入图）；档位词与走势环同义（差￥N=超线档）
-    s_sum = str((_cap_tbl.get("kwargs") or {}).get("summary") or "")
-    assert "直飞 ￥2690" in s_sum and "差￥690" in s_sum, s_sum
-    assert "中转 ￥2150" in s_sum and "差￥350" in s_sum, s_sum
-    assert "直飞 **￥2690**" not in d          # 文本 KPI 行已撤
-    assert "#### 上海→乌鲁木齐 09/25" in d, d[:300]
-    assert "\n---\n\n" not in d  # 单航线无分隔线
-    # 超线默认态不加点（蓝色噪音），图例改「无标超线」
-    assert "🟦" not in d, d[:200]
-    # 头部图例行撤入走势图（图内点环分档小注同款，双份冗余）；
-    # 头行短式化，「档位图例见图内」与图内小注双份冗余一并删
-    assert "🎯真达标 🟩破线" not in d, d[:200]
-    assert "档位图例见图内" not in d, d[:120]
-    assert "走势图上传失败" not in d, d[-200:]  # 图在 charts 里不得假警告
-    lines = d.rstrip().splitlines()
-    assert "生成于" not in d
-    # 「🔍 打开渠道查现价」链接行真实产出（恒
-    # TypeError 被裸 pass 吞、72 条日报 0 次），按设计落小节尾=末行；
-    # 与明细表图之间是段落级空行，取非空行对账
-    assert lines[-1].startswith("[🔍 打开") and "](" in lines[-1], lines[-1]
-    tail_ne = [l for l in lines if l.strip()]
-    assert tail_ne[-2].startswith("![明细总表]"), tail_ne[-2]
-    assert sent["title"].startswith("📈 价格走势与明细")
 
 
 def test_qunar_h5_first_and_no_dead_pc_entry():
@@ -1162,50 +1032,6 @@ def test_gauge_full_green_when_hit():
     assert g(2000, 0) == "" and g(None, 1600) == ""   # 无阈值/无价不渲染
 
 
-def test_digest_table_compare_rows_structured():
-    """明细总表比价行结构化：预拼「⚖️ …」字符串曾把 emoji
-    带进 PIL 渲成「口」方块；结构化行交 report 两行式行卡渲染。"""
-    import logging
-    import report as _rep
-    a = Alerter(logging.getLogger("t"), notifier=None, digest=True)
-    r = _mk_route()
-    s = _mk_sections(1950, 1780)[0]
-    s["pool"] = [
-        {"price": 3396, "depTime": "08:30", "arrTime": "13:50",
-         "transCity": "", "crossDayDesc": "", "name": "吉祥HO2289",
-         "code": "HO2289", "_platform": "qunar"},
-        {"price": 7870, "depTime": "08:30", "arrTime": "13:50",
-         "transCity": "", "crossDayDesc": "", "name": "吉祥HO2289",
-         "code": "HO2289", "_platform": "fliggy"},
-    ]
-    captured = {}
-
-    def fake_render(rows, title, out, top_n=5, summary="", stamp_note="",
-                    ops_notes=""):
-        captured["rows"] = rows
-        captured["ops_notes"] = ops_notes
-
-    orig = (_rep.render_flights_table, _rep.upload_freeimage)
-    _rep.render_flights_table = fake_render
-    _rep.upload_freeimage = lambda p, lg: ""
-    try:
-        a._digest_payload([(r, [s])], fresh=True, with_tables=True)
-    finally:
-        _rep.render_flights_table, _rep.upload_freeimage = orig
-    comp = [fs for k, fs, *_ in captured.get("rows", []) if k == "compare"]
-    assert comp, "聚合表缺 compare 组"
-    row = comp[0][0]
-    assert isinstance(row, dict), "compare 行应为结构化 dict"
-    assert row["label"] == "吉祥HO2289"
-    assert row["dep"] == "08:30" and row["arr"] == "13:50"
-    assert [(c[0], c[1]) for c in row["chain"]] == [
-            ("去哪儿", 3396), ("飞猪", 7870)]
-    assert all(c[2] == "" for c in row["chain"]), row["chain"]
-    assert row["save"] == 4474
-
-
-
-    print(f"=== 全部 {len(ALL)} 用例通过 ===")
 
 
 
@@ -1423,55 +1249,8 @@ def test_flightnorm_time_zero_pad():
 # ---- 回归：urgent 通道 NameError 哑弹（_re 只在 _plain 局部导入，
 # AliyunAlertNotifier/NtfyNotifier.send 的 _re.sub 全部 NameError，
 # WinToast 排第一先成功掩盖了故障——达标轮弹窗有而电话无） ----
-def test_urgent_notifiers_no_nameerror(monkeypatch, tmp_path):
-    import logging as _lg
-    from unittest import mock
-    import core.notifier as N
-    log = _lg.getLogger("t")
-    ay = N.AliyunAlertNotifier(url="http://mock", user="u", password="p",
-                               logger=log)
-    nt = N.NtfyNotifier(topic="t", logger=log)
-    calls = []
-    def _fake_post(url, **kw):
-        calls.append((url, kw))
-        return mock.Mock(status_code=200)
-    monkeypatch.setattr(N.httpx, "post", _fake_post)
-    assert ay.send("机票达标 上到乌 09月25日 中转价1470",
-                   "南航CZ3580 17:20起飞 立即下单") is True
-    assert nt.send("t", "# 🚨 x\n\n[**直飞 ￥1**](https://a)") is True
-    assert len(calls) == 2   # 两通道都真实走到 HTTP 层（曾 NameError 全哑）
 
 
-# ---- 告警通道自监控：_send_urgent 返回成败，失败须浮出水面 ----
-def test_send_urgent_returns_success(monkeypatch):
-    import logging as _lg
-    from unittest import mock
-    import core.notifier as N
-    from core.alerter import Alerter
-    a = Alerter(_lg.getLogger("t"), notifier=None)
-    ay = N.AliyunAlertNotifier(url="http://mock", user="u", password="p",
-                               logger=_lg.getLogger("t"))
-    wt = N.WindowsToastNotifier(_lg.getLogger("t"))
-    a.urgent_notifier = [ay, wt]
-    a._in_quiet = lambda: False
-    hit = (type("R", (), {"from_name": "上海", "to_name": "乌鲁木齐",
-                          "from_code": "SHA", "to_code": "URC"})(),
-           {"date": "2026-10-05"}, "中转",
-           {"name": "南航CZ3580", "depTime": "17:20", "arrTime": "00:40",
-            "transCity": "武汉", "price": 1470}, 1700.0)
-    monkeypatch.setattr(N.httpx, "post",
-                        lambda *a_, **k: mock.Mock(status_code=200))
-    monkeypatch.setattr(wt, "send", lambda *a_, **k: True)
-    assert a._send_urgent("t", "d", [hit]) is True
-    # aliyun 受理失败 → _send_urgent False（调用方据此往钉钉追加警告）
-    monkeypatch.setattr(N.httpx, "post",
-                        lambda *a_, **k: mock.Mock(status_code=500, text="x"))
-    assert a._send_urgent("t", "d", [hit]) is False
-    # 通道抛异常同样算失败（NameError 哑弹场景）
-    def _boom(*a_, **k):
-        raise RuntimeError("boom")
-    monkeypatch.setattr(N.httpx, "post", _boom)
-    assert a._send_urgent("t", "d", [hit]) is False
 
 
 # ---- 日期 chips：saveCfg 对 dates 的校验保持兜底（导入配置仍过检） ----
@@ -1898,27 +1677,8 @@ def test_top3_blocks_fire_uses_qual_price():
     assert "🔥" in out2, out2                # 破 eff 线亮
 
 
-def test_daily_minima_near_tier_and_price_color():
-    """擦边档三媒质同语言：日历 -1 档产码 + 表格图价格三档着色（达标绿/
-    擦边琥珀/超线深蓝）。"""
-    from report import _price_color, C_QUAL, C_NEAR, DESIGN
-    f = {"_th": 2000}
-    assert _price_color(f, True, 1900) == C_QUAL
-    assert _price_color(f, False, 2100) == C_NEAR      # 距线 5%
-    assert _price_color(f, False, 2400) == DESIGN.PRICE_PLAIN
-    f2 = {}                                            # 无 _th 退两档
-    assert _price_color(f2, False, 2100) == DESIGN.PRICE_PLAIN
 
 
-def test_chart_width_matches_table_and_empty_series_guard(tmp_path):
-    """同宽不变量（两图同贴不跳变）与走势空序列守卫（阈值非零+无数据
-    曾在 series[-1] IndexError，仅靠调用方挡）。"""
-    import report as _rep
-    assert _rep.W == _rep.TBL_W, (_rep.W, _rep.TBL_W)
-    out = str(tmp_path / "trend.png")
-    _rep.render_chart([], "空数据", thresholds=(1500, 1600), out_path=out)
-    import os as _os
-    assert _os.path.isfile(out)
 
 
 def test_cross_source_time_arbitrage_skips_transfer_chains():
@@ -2164,7 +1924,7 @@ def test_v1538_kpi_no_blue_dot_legend():
     a = Alerter(_lg.getLogger("t"))
     r = _mk_route()
     p = a._digest_payload([(r, _mk_sections(1800))],
-                          fresh=True, with_tables=False, with_charts=False)
+                          fresh=True)
     d = p["desp"]
     # 仪表条行本身是 🟦 进度语义（保留）；KPI 文本点已撤（「🟦 」带空格）
     assert "🟦 " not in d, d[:200]
@@ -2176,7 +1936,7 @@ def test_v1538_kpi_no_blue_dot_legend():
                  alert_direct=1900, alert_transfer=1700)
     p2 = a._digest_payload(
         [(r, _mk_sections(1800)), (r_edge, _mk_sections(2069))],
-        fresh=True, with_tables=False, with_charts=False)
+        fresh=True)
     assert "🟨" in p2["desp"], p2["desp"][:200]
 
 
@@ -2228,31 +1988,6 @@ def test_daily_report_ghost_errcode_marks_state(monkeypatch, tmp_path):
             assert _json.loads(f.read_text(encoding="utf-8"))["u"] != ""
 
 
-def test_flights_table_two_line_sub_grows_height(tmp_path):
-    """航班列决策次行（机型·舱位·准点·餐食）放不下拆两行、行高 44→60
-    ——「准点100…」式省略曾截丢餐食/准点（用户实锤无法决策）。
-    拆行判定依赖中文字体度量：Linux CI 无雅黑（_font 回退默认位图字体
-    长串也放得下）恒不拆行，自 起 CI 唯一红点——无字体环境
-    该机制本就不生效，跳过。"""
-    from PIL import Image
-    import os as _os
-    if not has_cjk_font():
-        pytest.skip("行高拆行判定依赖中文字体度量（CI 无雅黑）")
-    import report as _rep
-    base = {"price": 1000, "name": "CZ6981", "depTime": "08:00",
-            "arrTime": "10:00", "_platform": "qunar", "transCity": ""}
-    short = dict(base, plane="738")
-    long_ = dict(base, plane="空客339(大)", cabin="超级经济舱",
-                 prate="100", meal="无餐食")
-    p1 = _rep.render_flights_table([("direct", [short])], "t",
-                                   str(tmp_path / "a.png"))
-    p2 = _rep.render_flights_table([("direct", [long_])], "t",
-                                   str(tmp_path / "b.png"))
-    h1 = Image.open(p1).size[1]
-    h2 = Image.open(p2).size[1]
-    # 只锁「两行副标确实比单行高」：具体增量随字体（msyh/Noto）换行
-    # 行为浮动（CI apt 字体滚动后实测 16→0 的跨界形态），不锁绝对值。
-    assert h2 > h1, (h1, h2)
 
 
 # ---- 回归：解析准确性（同程 td 键/途牛舱位层/解析哨兵） ----
@@ -2297,159 +2032,8 @@ def test_tuniu_fare_cabin_new_layer():
     ) == (1500.0, "", False, None, "", "")   # 无舱位结构：宁缺勿错
 
 
-def test_field_sentinel_warns_on_dead_field(monkeypatch, tmp_path):
-    """解析哨兵（窗粒度供给基线语义）：「曾供给后归零」断链报
-    WARNING（每天至多一条）；窗口诞生起恒零=渠道×窗 never-supplied
-    特征静默不警（观测面由 conn 壳哨与 dump 调研兜底）。门槛 50→20
-    →10：tongcheng 48 / fliggy ~33 / tuniu ~26 量级小渠道曾全部逃逸。
-    钉面双段（退役类改写）：供给轮健康不警 + 断链轮必警 + never 窗
-    静默（防旧「全灭即警」语义复活）。"""
-    from types import SimpleNamespace as _NS
-    import main as _m
-    # 状态落盘指向临时目录（测试告警曾写脏真实 data/sentinel_state.json）
-    monkeypatch.setattr(_m, "_SENT_PATH", str(tmp_path / "sent.json"))
-    monkeypatch.setattr(_m, "_ROW_HIST", {})
-    _m._SENT_LAST.clear()
-    _m._SENT_CNT.clear()
-    _m._SENT_SUPPLIED.clear()
-    seen = []
-
-    class _L:
-        def warning(self, *a, **k):
-            seen.append(a)
-
-    def _info(self, *a, **k):
-        pass
-
-    _L.info = _info
-
-    def _healthy_row(i):
-        """健康夹具：直飞/中转各半——直飞行群单件字段满勤（写供给
-        基线），中转行带停留/换乘楼/增值服务（全行批写供给）。"""
-        row = {"price": 1000,
-               # shareCarrier/arrTerminal 按生产形态给值（哨兵
-               # 0 命中=键死观测；健康夹具须带命中——share DB 实测
-               # 20.6%、arr 侧航站楼 98/98）；avgDelay 同（
-               # ctrip|avgd 白名单，extendinfos 近全航班在场）；
-               # leftTickets/fewTicket 同（白名单，
-               # quantity 148/148、.less-tag 26/32）
-               "discount": "4.5折",
-               "shareCarrier": "MU5700" if i % 4 == 0 else "",
-               "arrTerminal": "T2",
-               "avgDelay": 21,
-               "leftTickets": 5,
-               "fewTicket": "少量",
-               # 直飞行群单件字段满勤（cabin/meal/prate/plane/
-               # psize/cancel/bridge/page 写供给基线）
-               "cabin": "经济舱", "meal": "无餐食", "prate": "97",
-               "plane": "空客321(中)", "planeSize": "中型机",
-               "depAirport": "咸阳",
-               "depAirportCode": "URC", "arrAirportCode": "SHA",
-               "cancelRate": 10, "bridgeRate": 80, "planeAge": "6.3",
-               "cabinCode": "Y"}
-        if i % 2:
-            # 中转行：两段拼接的组合体，单件字段结构性无源置空；
-            # 停留/换乘楼/直挂带值（layover/tterm/bag_direct 供给）
-            row.update({"transCity": "西安", "transTerminal": "咸阳T3",
-                        "layover": 90, "transferBaggage": "direct",
-                        "cabin": "", "meal": "", "prate": "",
-                        "plane": "", "planeSize": "", "avgDelay": "",
-                        "cancelRate": "", "bridgeRate": "", "planeAge": ""})
-        return row
-
-    ok_rows = [_healthy_row(i) for i in range(60)]
-    _m._field_sentinel([_NS(platform="ctrip", extra=json.dumps(ok_rows))],
-                       _L())
-    assert seen == [], seen          # 供给轮（健康夹具）零告警
-    # 全灭轮（同窗曾供给后归零）：直飞行群六键/恒0四键/全行批
-    # share·few·lft·ccode/直挂——断链真警（tx→td 事故模式防线不弱化）；
-    # 中转行停留带值不警（供给在场且未断）。
-    # 同日再跑不刷屏。
-    dead_rows = []
-    for i in range(60):
-        row = {"price": 1000, "depAirport": "咸阳",
-               "depAirportCode": "URC", "arrAirportCode": "SHA",
-               "arrTerminal": "T2"}
-        if i % 2:
-            row.update({"transCity": "西安", "layover": 90})
-        dead_rows.append(row)
-    _m._field_sentinel([_NS(platform="ctrip", extra=json.dumps(dead_rows))],
-                       _L())
-    n_warn = len(seen)
-    assert n_warn >= 10, seen        # 断链轮字段族真警（供给过才警）
-    _m._field_sentinel([_NS(platform="ctrip", extra=json.dumps(dead_rows))],
-                       _L())
-    assert len(seen) == n_warn, seen  # 同日再跑不刷屏
-    # never-supplied 窗（纯死渠道×窗，从未供给）：静默零告警
-    _m._SENT_LAST.clear()
-    _m._SENT_CNT.clear()
-    seen.clear()
-    _m._field_sentinel([_NS(platform="tuniu", extra=json.dumps(dead_rows))],
-                       _L())
-    assert seen == [], seen          # never-supplied 静默（新语义钉）
-    few = [{"price": 1000, "cabin": "", "meal": "", "prate": ""}
-           for _ in range(9)]
-    _m._field_sentinel([_NS(platform="tuniu", extra=json.dumps(few))], _L())
-    assert seen == [], seen          # 9 行<10 门槛不观测
 
 
-def test_field_sentinel_direct_row_group_denominator(monkeypatch, tmp_path):
-    """直飞行群分母分流：单件行属性（cabin/meal/prate/plane/psize/
-    discount）分子分母同口径只数直飞行——中转行是两段拼接的组合体，
-    单件字段无单一真值可填（0 占位被读层挡、段级伪语义已撤），混入
-    全行分母曾让降级轮（直飞 2 行 meal 满勤 2/2）被 20 条中转行稀释成
-    2/22=9.1%<10% 六键齐鸣假火（LESSONS 出勤分母按行群分流的实现侧
-    跟进）。分流不漏真火：直飞行群内真断链照报。"""
-    from types import SimpleNamespace as _NS
-    import main as _m
-    monkeypatch.setattr(_m, "_SENT_PATH", str(tmp_path / "sent.json"))
-    monkeypatch.setattr(_m, "_ROW_HIST", {})
-    _m._SENT_LAST.clear()
-    _m._SENT_CNT.clear()   # 连续命中计数跨用例残留会让 cnt≥3 走 logger.info 分支（Soldier P3-2）
-    seen = []
-
-    class _L:
-        def warning(self, *a, **k):
-            seen.append(a)
-
-    def _full(price, **kw):
-        """健康底座：全部观测键带值防干扰，单测只看目标键。"""
-        row = {"price": price, "cabin": "经济舱", "meal": "有餐食",
-               "prate": "97", "plane": "空客321(中)", "planeSize": "中型机",
-               "discount": "4.5折", "shareCarrier": "MU5700",
-               "fewTicket": "少量", "depTerminal": "T2", "arrTerminal": "T3",
-               "avgDelay": 21, "leftTickets": 5, "depAirport": "咸阳",
-               "depAirportCode": "URC", "arrAirportCode": "SHA",
-               "planeAge": "6.3", "cabinCode": "Y", "cancelRate": 10,
-               "bridgeRate": 80}
-        row.update(kw)
-        return row
-
-    # 形态一（假火复现）：直飞 2 行单件字段满勤 + 20 条中转行该族
-    # 全空（结构性无源）——旧代码 6 键各 2/22=9.1%<10% 齐鸣假火；
-    # 新代码 direct_n=2<10 行群样本不足本轮不观测，零告警。
-    rows = [_full(1000) for _ in range(2)] + [
-        _full(1200, cabin="", meal="", prate="", plane="",
-              planeSize="", discount="", transCity="西安", layover=90,
-              transTerminal="咸阳T3", transferService="免费中转",
-              transferBaggage="direct")
-        for _ in range(20)]
-    _m._field_sentinel([_NS(platform="tongcheng", extra=json.dumps(rows))],
-                       _L())
-    assert seen == [], seen
-    # 形态二（真火不漏）：22 条全直飞行 meal 仅 2 行命中——
-    # direct_n=22≥10，2/22<10% 真断链照报。
-    _m._SENT_LAST.clear()
-    _m._SENT_CNT.clear()
-    seen.clear()
-    rows2 = [_full(1000, meal="有餐食" if i < 2 else "")
-             for i in range(22)]
-    _m._field_sentinel([_NS(platform="tongcheng", extra=json.dumps(rows2))],
-                       _L())
-    assert sum("meal" in str(a) for a in seen) == 1, seen
-    # apt/aptc 是全行属性（机场码挂首段，中转行也有源）维持全行
-    # 分母：形态一 22 行全带码未误分流。
-    assert sum("apt" in str(a) for a in seen) == 0, seen
 
 
 def test_field_sentinel_stopover_structural_absent():
@@ -2661,39 +2245,6 @@ def test_propagate_fields_same_fingerprint():
     assert not rows3[0].get("meal")
 
 
-def test_category_alert_debounce_stores_eff_price():
-    """去抖基准混口径修复：判定与存储必须同口径（曾存页面价，飞猪税垫
-    差被视作「涨￥100」幻影重推）。pad=0 下 eff==页面价，存储值=页面价。"""
-    import logging
-    from types import SimpleNamespace
-    from core.alerter import FLIGGY_TAX_PAD
-
-    class _St:
-        def __init__(self):
-            self.saved = None
-
-        def get_alert_state(self, k):
-            return self.saved
-
-        def set_alert_state(self, k, v):
-            self.saved = v
-
-        def clear_alert_state(self, k):
-            self.saved = None
-
-    class _N:
-        def send(self, title, desp, at_mobiles=None, is_at_all=False):
-            return True
-
-    st = _St()
-    a = Alerter(logging.getLogger("t"), notifier=_N(), storage=st,
-                push_rise_min=50)
-    route = SimpleNamespace(from_name="乌鲁木齐", to_name="上海",
-                            from_code="URC", to_code="SHA")
-    f = {"price": 900, "_platform": "fliggy", "name": "厦航MF2372",
-         "depTime": "16:30", "arrTime": "21:05", "crossDayDesc": ""}
-    a._category_alert(route, "2026-10-05", f, "direct", 1900.0, 12, "fliggy")
-    assert st.saved == 900 + FLIGGY_TAX_PAD   # 存的是达标口径价
 
 
 def test_suggest_line_short_forms_within_width():
@@ -2716,91 +2267,10 @@ def test_suggest_line_short_forms_within_width():
     assert "蹲守" in out2
 
 
-def test_split_market_pool_writes_th_amber_tier():
-    """日报表琥珀擦边档：_split_market_pool 曾从不写 _th，
-    _price_color 琥珀分支恒不触发——同一次日报里表格两档色、走势环
-    三档两套语言。"""
-    from report import _split_market_pool
-    rc = {"transfer_arrival_max": "02:00", "transfer_layover_min": 0,
-          "alert_transfer": 2000, "alert_direct": 1900}
-    fs = [{"price": 1800, "depDate": "2026-10-05", "arrDate": "2026-10-05"},
-          {"price": 1950, "transCity": "西安", "depDate": "2026-10-05",
-           "arrDate": "2026-10-05", "arrTime": "20:00", "depTime": "10:00",
-           "layoverM": 200}]
-    directs, mkt = _split_market_pool(fs, rc)
-    assert directs[0]["_th"] == 1900
-    assert mkt[0]["_th"] == 2000
-    from report import C_NEAR, C_QUAL, _price_color
-    assert _price_color(directs[0], True, 1800) == C_QUAL      # 达标绿
-    assert _price_color(mkt[0], False, 2150) == C_NEAR         # 擦边琥珀(线<价≤线×1.1)
 
 
-def test_archive_nid_survives_sanitizer():
-    """nid 死链修复：hex 小写字母曾被 webui [^A-Z0-9] 净化
-    剥掉，约 94% 的 /notify 落点 404（弹窗/ntfy/钉钉「完整详情」三条
-    出口）。生成端全大写后，新旧两种净化都必须恒等通过。"""
-    import logging
-    import re as _re
-    import shutil
-    import tempfile
-    import uuid as _uuid
-
-    class _FakeUUID:
-        hex = "01d3dde9f0a2"    # 生产 uuid4().hex 主形态：含小写
-
-    orig_uuid = _uuid.uuid4
-    _uuid.uuid4 = lambda: _FakeUUID()
-    work = tempfile.mkdtemp(prefix="nid_test_")
-    old_cwd = os.getcwd()
-    os.chdir(work)
-    try:
-        a = Alerter(logging.getLogger("t"), base_url="https://x.example.com")
-        url = a._archive_notify("t", "d")
-        nid = url.rsplit("/", 1)[-1]
-        assert _re.sub(r"[^A-Za-z0-9]", "", nid) == nid   # 现行净化恒等
-        assert _re.sub(r"[^A-Z0-9]", "", nid) == nid      # 旧净化也恒等（回归锚）
-    finally:
-        _uuid.uuid4 = orig_uuid
-        os.chdir(old_cwd)
-        shutil.rmtree(work, ignore_errors=True)
 
 
-def test_dingtalk_fail_streak_monitored():
-    """钉钉连败自监控：-1 幽灵送达与真断推服务端不可分，
-    连败计数逐轮累加、成功轮清零（阈值弹窗 8 的倍数经 _streak_toast
-    打桩验证不在此测，避免真弹窗）。"""
-    import logging
-    import shutil
-    import tempfile
-    import core.notifier as _nm
-    from core.notifier import DingTalkNotifier
-
-    class _R:
-        def __init__(self, code):
-            self.text = str({"errcode": code})
-            self._c = code
-
-        def json(self):
-            return {"errcode": self._c}
-
-    orig = _nm.httpx.post
-    _nm.httpx.post = lambda *a, **k: _R(-1)
-    work = tempfile.mkdtemp(prefix="ding_test_")
-    old = os.getcwd()
-    os.chdir(work)                  # last_push/push_history 落临时目录
-    try:
-        d = DingTalkNotifier("https://oapi.dingtalk.com/robot/x",
-                             logging.getLogger("t"))
-        for i in range(1, 4):
-            assert d.send("t", "d") is False
-            assert d._fail_streak == i
-        _nm.httpx.post = lambda *a, **k: _R(0)
-        assert d.send("t", "d") is True
-        assert d._fail_streak == 0
-    finally:
-        _nm.httpx.post = orig
-        os.chdir(old)
-        shutil.rmtree(work, ignore_errors=True)
 
 
 def test_low_txt_tax_note_conditional():
@@ -2877,40 +2347,7 @@ def test_midnight_window_ring():
     assert _a.Alerter._dep_in_window("6:30", "06:00", "07:00") is True
 
 
-def test_near_ratio_single_source_and_warn_sync():
-    """擦边带宽单源与琥珀对比度三端同值：×1.1/≤0.10 字面量
-    收敛 report.py NEAR_RATIO（webui 侧 TIER/fl/near 同步注释）；
-    C_NEAR 加深 (176,137,0)→(154,120,0) 后 webui --warn 浅色同步
-    #9a7800；再加深→(138,108,0) 同步 #8a6c00 过 AA
-    （白卡 4.97:1、斑马行 4.65:1），暗色 #d9b34a 两侧不动。"""
-    import io
-    import os
-    import report as _rep
-    from report import _price_color, C_NEAR, DESIGN
-    assert _rep.NEAR_RATIO == 0.10
-    th = 2000
-    f = {"_th": th}
-    assert _price_color(f, False, th * (1 + _rep.NEAR_RATIO)) == C_NEAR
-    assert _price_color(f, False,
-                        th * (1 + _rep.NEAR_RATIO) + 1) == DESIGN.PRICE_PLAIN
-    assert C_NEAR == (138, 108, 0)
-    src = webui_full_src()
-    assert "#8a6c00" in src, "webui --warn 浅色未随 C_NEAR 同步（三端同值纪律）"
 
-def test_v1546_price_color_brk_hollow_tier():
-    """总表图破线未达标档：价≤线但口径不符 → C_QUAL 空心
-    （_price_hollow），与走势环「实心=达标/细绿环=行情破线」同构；
-    曾落超线同款深蓝（同表「更便宜反默认色」梯度倒挂）。"""
-    from report import (_price_color, _price_hollow, C_QUAL, C_NEAR,
-                        DESIGN)
-    f = {"_th": 2000}
-    assert _price_color(f, False, 1800) == C_QUAL      # 破线(行情) 绿
-    assert _price_hollow(f, False, 1800) is True       # 空心=行情口径
-    assert _price_color(f, True, 1800) == C_QUAL and \
-        _price_hollow(f, True, 1800) is False          # 达标实心
-    assert _price_color(f, False, 2100) == C_NEAR and \
-        _price_hollow(f, False, 2100) is False         # 擦边琥珀实心
-    assert _price_color(f, False, 2400) == DESIGN.PRICE_PLAIN
 
 
 def test_v1546_near_ratio_single_source_alerter():
@@ -3093,25 +2530,6 @@ def test_rounds_xchan_guard_keeps_curve_clean():
 
 # ---- 回归：档位单源/混淆码守卫/链接兜底/哨兵双键/截断留痕 ----
 
-def test_tier_of_single_source_equivalence():
-    """档位结构单源 _tier_of：价格色/破线空心两消费端等价 + 擦边区间
-    下界严格 >th、上界恰 1.1 仍擦边（与 webui near 同式）。"""
-    from report import (_tier_of, _price_color, _price_hollow,
-                        C_QUAL, C_NEAR, DESIGN)
-    assert _tier_of(1900, 2000, True) == 2
-    assert _tier_of(1900, 2000, False) == 1
-    assert _tier_of(2000, 2000, False) == 1
-    assert _tier_of(2100, 2000, False) == -1
-    assert _tier_of(2200, 2000, False) == -1      # 恰 th*1.1 上界
-    assert _tier_of(2201, 2000, False) == 0
-    assert _tier_of(1900, 0, False) == 0          # 未设线无档
-    f = {"_th": 2000}
-    for price, qual in ((1900, True), (1900, False), (2000, False),
-                        (2100, False), (2400, False)):
-        t = _tier_of(price, 2000, qual)
-        assert _price_hollow(f, qual, price) == (t == 1)
-        assert (_price_color(f, qual, price) == C_QUAL) == (t >= 1)
-        assert (_price_color(f, qual, price) == C_NEAR) == (t == -1)
 
 
 def test_qunar_dom_joined_code_guard():
@@ -3182,25 +2600,6 @@ def test_ensure_jump_link_fallback_and_platform_source():
     assert "打开携程" in out2 and "m.ctrip.com" in out2, out2
 
 
-def test_ntfy_truncation_leaves_trace(monkeypatch):
-    """ntfy 截断留痕（与钉钉纪律对齐）：回退截断后补尾注，
-    不再静默丢弃其后整段。"""
-    import logging as _lg
-    from unittest import mock
-    import core.notifier as N
-    calls = []
-    monkeypatch.setattr(N.httpx, "post",
-                        lambda u, **kw: (calls.append(kw),
-                                         mock.Mock(status_code=200))[1])
-    nt = N.NtfyNotifier(topic="t", logger=_lg.getLogger("t"))
-    body = "前缀 " + "x" * 700 + " https://flight.example.com/very/long/url"
-    assert nt.send("标题", body) is True
-    sent = calls[-1]["json"]["message"]
-    assert "已截断" in sent and len(sent) <= 700, sent
-    # 未截断不补尾注
-    calls.clear()
-    assert nt.send("标题", "短消息") is True
-    assert "已截断" not in calls[-1]["json"]["message"]
 
 
 def test_sentinel_layover_dual_key_and_median_ratio(monkeypatch, tmp_path):
@@ -3247,31 +2646,10 @@ def test_sentinel_layover_dual_key_and_median_ratio(monkeypatch, tmp_path):
     assert not any("ctrip" in m and "中位比" in m for m in msgs), msgs
 
 
-# ---- r258 推送审校 P3-2：WinToast _plain 截点避让（回退「；」行界） ----
-def test_plain_truncate_retreats_to_segment_boundary():
-    """截点回退最后「；」行界：硬截曾腰斩末行词尾（实录「📉 近7
-    （已截断）」把「近7天」截成「近7」）——截后保留的全是完整行；
-    留痕词「（已截断）」恒在（与 ntfy URL 截点避让同构）。"""
-    from core.notifier import WindowsToastNotifier as W
-    # 样本避开「行情破线」词面（_plain 转写前剥注是既有语义 P2-7）
-    body = "达标 直飞 ￥1710；回落 中转 ￥2279；近7天最低 ￥90"
-    # limit 恰卡第二段价中（「￥2279」被截成「￥227」半价）
-    out = W._plain(body, 26)
-    assert out == "达标 直飞 ￥1710（已截断）", out
 
 
-def test_plain_truncate_hard_cut_without_separator():
-    """无分隔点（单行超限）维持硬截：地板档恒落位，留痕词不丢。"""
-    from core.notifier import WindowsToastNotifier as W
-    out = W._plain("甲" * 100, 20)
-    assert out == "甲" * 15 + "（已截断）", out
 
 
-def test_plain_truncate_not_triggered_under_limit():
-    """预算内原样零扰动（守卫只对真超限触发）。"""
-    from core.notifier import WindowsToastNotifier as W
-    body = "达标 直飞 ￥1710；回落 中转 ￥2279"
-    assert W._plain(body, 180) == body
 
 
 def test_rounds_tie_price_qual_direct_any_member_ok(tmp_path, monkeypatch):

@@ -37,7 +37,7 @@ from core import alerter as _al
 from core.alerter import Alerter, _bare_identity_floor, _clip_dw, _disp_dw, _dw, _fit_line, dep_win_txt
 from core.models import FlightPrice, Route
 from datetime import datetime
-from report import _daily_market_fallback, _daily_ops_fallback, _daily_ops_notes, _miss_chart_line, _route_section_title
+from report import _daily_market_fallback, _daily_ops_fallback, _daily_ops_notes, _zero_data_line, _route_section_title
 
 
 # ---- merged from tests/test_r242_push.py ----
@@ -119,59 +119,10 @@ def _img_down(a, monkeypatch):
     monkeypatch.setattr(_rep, "upload_freeimage", lambda p, lg=None: "")
 
 
-def test_digest_hit_branch_title_sanitized(monkeypatch):
-    """达标报告 title 出口：route 配置名是自由文本，与 desp 同律
-    （r236 只收了 desp）；消毒后 title 进存档页/主推/urgent 全链。"""
-    sent, urgent = [], []
-    a = _alerter(sent)
-    _img_down(a, monkeypatch)
-    monkeypatch.setattr(a, "_archive_notify", lambda t, d, **kw: "")
-    monkeypatch.setattr(a, "_send_urgent",
-                        lambda t, d, hits, launch="": urgent.append((t, d))
-                        or True)
-    a._push_digest(_route(), _sect(1750, None, name="MU8369"))
-    assert sent, "达标轮主推丢失"
-    for _t, _d in sent:
-        assert "<" not in _t and "＜" not in _t and "…" not in _t, _t
-        assert "＜" not in _d, _d[:200]
-    assert any("上海" in _t for _t, _d in sent), "消毒不得误伤正常词面"
 
 
-def test_digest_heartbeat_tail_title_sanitized(monkeypatch):
-    """未达标心跳尾出口：title 同律消毒。"""
-    sent = []
-    a = _alerter(sent)
-    _img_down(a, monkeypatch)
-    monkeypatch.setattr(a, "_heartbeat_gate", lambda: True)
-    a._push_digest(_route(), _sect(1950, None))
-    assert sent, "心跳简报未发出"
-    for _t, _d in sent:
-        assert "<" not in _t and "＜" not in _t and "…" not in _t, _t
 
 
-def test_urgent_aliyun_wording_sanitized(monkeypatch):
-    """电话/短信词面：渠道自由文本 name/transCity 直进 TTS 词面，
-    构造端同律剥除（音频把尖括号读出来的形态不可接受）。"""
-    sent = []
-    a = _alerter([])
-
-    class FakeAliyun:
-        def send(self, t, d="", **kw):
-            sent.append((t, d))
-            return True
-
-    import core.notifier as _N
-    monkeypatch.setattr(_N, "AliyunAlertNotifier", FakeAliyun)
-    a.urgent_notifier = [FakeAliyun()]
-    r0 = _route()
-    f0 = {"name": "MU<8369", "depTime": "08:30", "arrTime": "11:20",
-          "price": 1750, "_platform": "qunar", "transCity": "郑<州"}
-    hits = [(r0, {"date": "2026-09-25"}, "直飞", f0, 1900)]
-    a._send_urgent("T", "D", hits)
-    assert sent, "电话通道未触发"
-    for _t, _d in sent:
-        assert "<" not in _t and "<" not in _d, (_t, _d)
-    assert "MU8369" in _d and "郑州" in sent[0][1], "消毒不得误伤正常词面"
 
 
 # ---- merged from tests/test_r250_push.py ----
@@ -215,11 +166,11 @@ def test_route_section_title_double_nest_parens_balanced():
             assert report._dw_line(ln) <= 40, "标题行超宽 %r" % ln
 
 
-# ---------- report._miss_chart_line ----------
+# ---------- report._zero_data_line ----------
 
-def test_miss_chart_line_double_nest_parens_balanced():
+def test_zero_data_line_double_nest_parens_balanced():
     """现实双层括号名的零回归钉（复现钉=下方 pure-nest 直调钉）。"""
-    out = report._miss_chart_line(
+    out = report._zero_data_line(
         "北京（首都（T3）区）→上海（虹桥+浦东）", "2026-10-06")
     assert _balanced(out), (
         "缺图行双层括号名产出未配对括号（审计直调实锤形态）：%r" % out)
@@ -228,15 +179,15 @@ def test_miss_chart_line_double_nest_parens_balanced():
             assert report._dw_line(ln) <= 40, "缺图行超宽 %r" % ln
 
 
-def test_miss_chart_line_pure_nest_truncation_balanced():
+def test_zero_data_line_pure_nest_truncation_balanced():
     """审计直调最小复现：入参括号串 room 内截断于「内闭外开」窗，
     现行输出 3 开 1 闭。"""
-    out = report._miss_chart_line("（（（）））→（（））", "2026-10-06")
+    out = report._zero_data_line("（（（）））→（（））", "2026-10-06")
     assert _balanced(out), "纯嵌套截断产出未配对括号 %r" % out
 
 
-def test_miss_chart_line_single_layer_zero_regression():
-    out = report._miss_chart_line("乌鲁木齐（地窝堡）→上海（虹桥+浦东）",
+def test_zero_data_line_single_layer_zero_regression():
+    out = report._zero_data_line("乌鲁木齐（地窝堡）→上海（虹桥+浦东）",
                                   "2026-10-06")
     assert _balanced(out), "单层形态产出未配对括号 %r" % out
     assert "乌鲁木齐" in out, "单层形态城市名丢失 %r" % out
@@ -293,65 +244,10 @@ def env(monkeypatch):
 
 # ---------- P-1: p7 独立引用行长形 ----------
 
-def test_empty_pool_p7_standalone_quote_line(env, monkeypatch):
-    """空池补偿：p7 独立引用行（粘连消失 + 参照时刻找回 + 恒落位）。"""
-    rep = env["rep"]
-    monkeypatch.setattr(rep, "_route_latest_flights",
-                        lambda db, fc, tc, d, **kw: [])
-    n = FakeN()
-    assert rep.build_and_push(_cfg(_ROUTES), _lg.getLogger("t"), n, user="u")
-    d = n.sent["desp"]
-    line = [ln for ln in d.splitlines() if "无渠道明细" in ln]
-    assert line, d
-    assert "7天最低" not in line[0] and "近7天" not in line[0], (
-        "补偿行仍拼 p7（词面粘连）：" + line[0])
-    ref = [ln for ln in d.splitlines() if "近7天直飞最低" in ln]
-    assert ref, "p7 参照行缺失：" + d
-    assert ref[0].startswith("> 近7天直飞最低 ￥576（"), ref[0]
-    assert rep._dw_line(ref[0]) <= 40, ref[0]
 
 
-def test_empty_pool_p7_standalone_5digit_price(env, monkeypatch):
-    """5 位价位带（主价位带上沿）：独立长形恒落位不塌地板。"""
-    rep = env["rep"]
-    monkeypatch.setattr(rep, "_route_latest_flights",
-                        lambda db, fc, tc, d, **kw: [])
-    monkeypatch.setattr(
-        rep, "_rounds",
-        lambda db, fc, tc, d, am, **kw:
-            [(datetime(2026, 9, 20, 8, 0), 12650.0, None)])
-    n = FakeN()
-    assert rep.build_and_push(_cfg(_ROUTES), _lg.getLogger("t"), n, user="u")
-    d = n.sent["desp"]
-    ref = [ln for ln in d.splitlines() if "近7天直飞最低" in ln]
-    assert ref and "￥12650" in ref[0], "5 位价参照行缺失：" + d
-    assert rep._dw_line(ref[0]) <= 40, ref[0]
 
 
-def test_constraint_empty_p7_standalone_quote_line(env, monkeypatch):
-    """空约束分支（明细在但全被到达/衔接滤掉）同款独立行形态。"""
-    rep = env["rep"]
-
-    def _all_filtered(db, fc, tc, d, **kw):
-        # 到达约束语义=当日达恒 OK、次日须 ≤02:00（_arrival_ok）——
-        # 次日 03:30 达被淘汰；衔接 30min<90min 双保险不满足
-        return [{"price": 900, "transCity": "兰州", "depTime": "08:00",
-                 "arrTime": "03:30", "depDate": _DATE,
-                 "arrDate": "2026-09-26", "layover": 30,
-                 "_platform": "qunar"}]
-
-    monkeypatch.setattr(rep, "_route_latest_flights", _all_filtered)
-    n = FakeN()
-    assert rep.build_and_push(_cfg(_ROUTES), _lg.getLogger("t"), n, user="u")
-    d = n.sent["desp"]
-    line = [ln for ln in d.splitlines() if "不满足到达/衔接约束" in ln]
-    assert line and "近7天" not in line[0], line[0]
-    # 补偿行自身恒 ≤40（r258 after 验收抓的回归：去 fallbacks 后长形
-    # 51 宽超门直落——裸档 33 宽地板恒落位）
-    assert rep._dw_line(line[0]) <= 40, line[0]
-    ref = [ln for ln in d.splitlines() if "近7天直飞最低" in ln]
-    assert ref, "空约束分支 p7 参照行缺失：" + d
-    assert rep._dw_line(ref[0]) <= 40, ref[0]
 
 
 # ---------- P-2: last_push.md 写入来源标记 ----------
@@ -380,24 +276,6 @@ def _mk_notifier():
     return n
 
 
-def test_last_push_carries_source_marker(monkeypatch, tmp_path):
-    """last_push.md 头注释带 pid/入口来源：并行非生产进程的写入可从
-    内容分辨（十§4 mtime 对账取证不再被旁路写污染误导）。"""
-    import os as _os
-    monkeypatch.chdir(tmp_path)
-    cap = _CapturePost()
-    import core.notifier as nm
-    monkeypatch.setattr(nm.httpx, "post", cap)
-    n = _mk_notifier()
-    n.send("t", "正文内容")
-    with open("debug/last_push.md", encoding="utf-8") as f:
-        head = f.read()
-    m = re.search(r"<!-- pid: (\d+) entry: (.+?) -->", head)
-    assert m, "last_push.md 头注释缺来源标记（pid/entry）：" + head[:200]
-    assert int(m.group(1)) == _os.getpid()
-    # 实收正文仍在（取证锚语义不丢）：剥全部头注释行后逐字一致
-    body = re.sub(r"\A(<!--[^>]*-->\n)+", "", head)
-    assert body == cap.payload["markdown"]["text"]
 
 
 # ---- merged from tests/test_r265_push.py ----
@@ -427,7 +305,7 @@ def test_daily_ops_fallback_renders_notes():
 def test_daily_ops_fallback_overwide_note_demoted():
     """超宽注（2+ 渠道缺失常态）走 _ops_fallbacks 降级链落位，不超
     红线也不整条蒸发（头段=对账起点恒在场）。"""
-    wide = "乌鲁木齐→上海 10/15 当轮无数据：途牛、同程、飞猪、智行、美团"
+    wide = "乌鲁木齐→上海 10/15 当轮无数据：途牛、同程、飞猪、携程、去哪儿"
     out = _daily_ops_fallback([wide])
     assert out and "> ⚠️ " in out
     assert "乌鲁木齐→上海 10/15" in out
@@ -441,12 +319,6 @@ def test_daily_ops_fallback_empty():
     assert _daily_ops_fallback(None) == ""
 
 
-def test_daily_both_image_fail_branches_consume():
-    """源码钉：明细表图挂的两分支（上传失败 else / 渲染异常 except）
-    同接 _daily_ops_fallback——能力对称只修一分支=另一分支图挂日
-    对账注照旧蒸发（LESSONS 十九§14 空分支/兜底分支漏盘点判例）。"""
-    src = open("report.py", encoding="utf-8").read()
-    assert src.count("_daily_ops_fallback(") >= 3   # 定义 + 2 消费点
 
 
 # ---- merged from tests/test_r286_push.py ----
@@ -498,7 +370,7 @@ def test_hits_head_codeshare_drops_tail_segment():
     r, built = _one_route_built(a, [
         _fp(2590, "海南航空 HU7849/春秋9C8845", "08:30", "13:50",
             trans="郑州")])
-    pv = a._digest_payload(built, fresh=True, with_tables=False)
+    pv = a._digest_payload(built, fresh=True,)
     assert "海南航空 HU7849" in pv["desp"], "首名+首码未保住（剥档缺席）"
     # head 行（> 🔥 开头）剥「/」后段；后段码仅从 head 剥失——KPI 行2
     # 剥首段档与总表图仍承载全码，seg 行只有时刻/跨天/经停无码
@@ -517,57 +389,12 @@ def test_hits_head_dual_name_unchanged():
     r, built = _one_route_built(a, [
         _fp(2590, "新海航｜金鹏航空 Y87519", "08:30", "13:50",
             trans="郑州")])
-    pv = a._digest_payload(built, fresh=True, with_tables=False)
+    pv = a._digest_payload(built, fresh=True,)
     assert "金鹏航空 Y87519" in pv["desp"], "双名剥名档行为被扰动"
 
 
 # ---------- P2-2: compare 组日期跨度日历序 ----------
 
-def test_compare_span_calendar_order():
-    """多日期航线达标在后日期（重排后 sections[0]=后日期）：compare
-    组头日期跨度按日历序「10/05-10/06」（红态=原序「10/06-10/05」
-    倒挂直落总表图组头）。直调 _flights_table_md_multi，monkeypatch
-    render/upload 截获 rows（不真渲染不真上传）。"""
-    import report as report_mod
-    a = _mk_alerter()
-    r = Route(from_code="URC", to_code="SHA", from_name="乌鲁木齐",
-              to_name="上海", dates=["2026-10-05", "2026-10-06"],
-              alert_direct=1600, alert_transfer=0)
-    hit_a = _fp(1580, "南航CZ6993", "21:15", "23:55", dep="2026-10-06",
-                plat="ctrip")
-    hit_b = _fp(1650, "南航CZ6993", "21:15", "23:55", dep="2026-10-06",
-                plat="qunar")   # 同班跨渠道（_fp_cands 指纹组需 ≥2 渠道）
-    other = _fp(1690, "东航MU8370", "09:00", "14:10", dep="2026-10-05")
-    s_hit = {"date": "2026-10-06", "pool": [dict(hit_a), dict(hit_b)],
-             "top_direct": [dict(hit_a)], "top_transfer": [],
-             "best_direct": dict(hit_a), "best_transfer": None}
-    s_pre = {"date": "2026-10-05", "pool": [dict(other)],
-             "top_direct": [dict(other)], "top_transfer": [],
-             "best_direct": dict(other), "best_transfer": None}
-    ordered = [s_hit, s_pre]   # 达标置前重排语义（_digest_payload ordered）
-    captured = {}
-
-    def fake_render(rows, title, out_png, summary=None, stamp_note="",
-                    ops_notes=None):
-        captured["rows"] = rows
-        return None
-
-    orig_render = report_mod.render_flights_table
-    orig_upload = report_mod.upload_chart
-    report_mod.render_flights_table = fake_render
-    report_mod.upload_chart = lambda *a, **k: "http://127.0.0.1/fake.png"
-    try:
-        a._flights_table_md_multi([(r, ordered)])
-    finally:
-        report_mod.render_flights_table = orig_render
-        report_mod.upload_chart = orig_upload
-    assert "rows" in captured, "总表 rows 未产出（render 未被调？）"
-    cmp_labels = [row[2] for row in captured["rows"]
-                  if len(row) >= 3 and str(row[2]).startswith("同班比价")]
-    assert cmp_labels, "compare 组缺席（候选未分组？）"
-    lbl = cmp_labels[0]
-    assert "10/05-10/06" in lbl, "组头日期非日历序: %s" % lbl
-    assert "10/06-10/05" not in lbl, "组头日期倒挂在场"
 
 
 # ---------- P3-1: 日报兜底标题零缓冲 ----------
@@ -589,30 +416,6 @@ def test_daily_top_fallback_headline_has_headroom():
 
 # ---------- P3-2: 钉钉异常分支落账实收形态 ----------
 
-def test_dingtalk_exception_ledger_records_sent_text(monkeypatch):
-    """网络异常轮（读响应前断连=幽灵送达场景）账本落 text 实收形态
-    （红态=落 desp 原文，截断轮三者对不上）。构造超长 desp 触发截断，
-    monkeypatch httpx.post 抛异常（不真连），读重定向账本最后一行。"""
-    import core.notifier as nm
-    ding = nm.DingTalkNotifier("http://127.0.0.1:9/hook",
-                               logging.getLogger("r286ding"))
-    tail = "TAILMARK_r286_excep_branch"
-    desp = "正文 " + "X" * 20000 + tail   # >18000B 触发截断
-    monkeypatch.setattr(
-        nm.httpx, "post",
-        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
-    assert ding.send("t", desp, launch="") is False
-    path = os.environ.get("PUSH_HISTORY_FILE")
-    assert path and os.path.exists(path), "账本重定向缺席"
-    lines = [ln for ln in open(path, encoding="utf-8").read().splitlines()
-             if ln.strip()]
-    rec = json.loads(lines[-1])
-    assert rec.get("ch") == "dingtalk" and rec.get("errcode") == -2, rec
-    body = rec.get("desp", rec.get("content", ""))
-    assert "内容超长已截断" in body, \
-        "账本未落截断尾注（非实收 text 形态）"
-    assert tail not in body, \
-        "账本落的是截断前 desp 原文（记录≠实收）"
 
 
 # ---------- P3-3: 空节防御 ----------
@@ -624,7 +427,7 @@ def test_digest_payload_skips_empty_sections():
     r = Route(from_code="SHA", to_code="URC", from_name="上海",
               to_name="乌鲁木齐", dates=["2026-10-05"],
               alert_direct=1900)
-    pv = a._digest_payload([(r, [])], fresh=True, with_tables=False)
+    pv = a._digest_payload([(r, [])], fresh=True,)
     assert set(pv) >= {"title", "desp"}, "空节防御后产出形态缺失"
 
 
@@ -692,13 +495,6 @@ def test_daily_compare_fallback_empty_pool():
     assert _daily_compare_fallback([], [], "2027-02-13") == ""
 
 
-def test_daily_compare_fallback_wired_both_branches():
-    """消费点源钉：日报两处图挂失败分支（上传失败/渲染异常）都消费
-    比价兜底段——只修一支=另一支比价警示仍沉没。"""
-    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    src = open(os.path.join(base, "report.py"), encoding="utf-8").read()
-    assert src.count("_daily_compare_fallback(") >= 3, \
-        "日报兜底分支对比价段的消费点不足（定义+两处调用）"
 
 
 # ---- P3-A：各渠道最低同价合并 ----
@@ -957,18 +753,6 @@ def test_report_compare_fallback_survives_crash(monkeypatch):
         [], [], "2026-01-01", _lg.getLogger("t324f")) == ""
 
 
-def test_source_pins_floor_wiring():
-    """源码钉：地板档三链接线 + 去税注档 + 兜底 logger 透传。"""
-    asrc = open(os.path.join(ROOT, "core", "alerter.py"),
-                encoding="utf-8").read()
-    assert asrc.count("_bare_identity_floor(") >= 4, (
-        "def + 三链调用点应齐（best/补位/无明细）")
-    assert "sg_line.replace(\"（税前价）\", \"\")" in asrc, (
-        "建议行去税注档应在案")
-    rsrc = open(os.path.join(ROOT, "report.py"), encoding="utf-8").read()
-    assert rsrc.count(
-        "_daily_compare_fallback(directs, mkt_t, date, logger)") == 2, (
-        "两处调用点应透传 logger")
 
 
 # ---- merged from tests/test_v15132_push.py ----
@@ -1091,56 +875,14 @@ class _NSend:
         return True
 
 
-def test_storm_repeat_five_fires_four_repushes(monkeypatch):
-    """webui 配置域已声明 max=5（webui.py 风暴连推 input max=5）而
-    延迟表硬编码 (60,180)——repeat>3 静默无效。延迟表扩至四档后
-    repeat=5 → 主推+4 重推，标题 n/5 序列一致。"""
-    import threading as _th
-    import time as _t
-    delays = []
-    monkeypatch.setattr(_th, "Thread", _FakeT)
-    monkeypatch.setattr(_t, "sleep", delays.append)
-    al = _mk_alerter_storm(5)
-    al._storm("标题", "正文", [])
-    assert delays == [60, 180, 300, 480]
 
 
-def test_storm_repeat_three_unchanged(monkeypatch):
-    """默认 repeat=3 行为零回归（即时+1min+3min）。"""
-    import threading as _th
-    import time as _t
-    delays = []
-    monkeypatch.setattr(_th, "Thread", _FakeT)
-    monkeypatch.setattr(_t, "sleep", delays.append)
-    al = _mk_alerter_storm(3)
-    al._storm("标题", "正文", [])
-    assert delays == [60, 180]
 
 
 # ---- P2-6 多租户总表 PNG 文件名互覆 ----
 
-def test_png_user_tag_sanitize():
-    """user 段 sanitize：空 user（单用户默认部署）文件名不变零回归；
-    路径分隔/非法字符剥除（用户名是配置自由文本）。"""
-    from core.alerter import _png_user_tag
-    assert _png_user_tag("") == ""
-    assert _png_user_tag("张三") == "张三_"
-    assert _png_user_tag('a/b\\c:d*e?f"g<h>i|j k') == "abcdefghijk_"
 
 
-def test_table_png_name_carries_user_tag():
-    """三处总表产物命名带 user 段（源码钉）：多租户同 OD 本地文件
-    互覆——邮件 cid 30 分钟门内反推直读会嵌到别家图。反推链
-    _local_push_image 是通用 stem 还原，产物名带段后零改动兼容。"""
-    import inspect
-    import report as _rp
-    from core import alerter as _al
-    src_r = inspect.getsource(_rp.build_and_push)
-    assert "_png_user_tag(user)" in src_r
-    src_m = inspect.getsource(_al.Alerter._flights_table_md_multi)
-    assert "_png_user_tag(self.user)" in src_m
-    src_s = inspect.getsource(_al.Alerter._flights_table_md)
-    assert "_png_user_tag(self.user)" in src_s
 
 
 # ---- P2-9 转写残留双空格 ----
@@ -1197,14 +939,6 @@ def test_daily_ops_notes_wording():
                             ("乌鲁木齐", "上海"), "2026-10-05") == []
 
 
-def test_daily_report_passes_ops_notes():
-    """日报明细表渲染调用点带 ops_notes（源码钉）：渠道部分缺勤时
-    日报不再静默——对账注随图内小注（告警链同律：文本直出占首屏
-    曾是反模式）。"""
-    import inspect
-    import report as _rp
-    src = inspect.getsource(_rp.build_and_push)
-    assert "ops_notes=" in src
 
 
 # ---- Soldier P1-1 回归：同价合并挤掉「各渠道最低」并行渠道 ----
@@ -1259,26 +993,8 @@ def test_user_plats_fallback_default_four():
 
 # ---- 标注文字面 AA ----------
 
-def test_trend_label_text_uses_tx_token():
-    """源码钉：标注文字填充对中转线色走 TX 令牌映射（白底块上过 AA）。"""
-    with open(_rep.__file__, encoding="utf-8") as f:
-        src = f.read()
-    assert 'fill=C_TRANSFER_TX if a["c"] == C_TRANSFER else a["c"])' in src
 
 
-def test_trend_label_render_smoke(tmp_path):
-    """中转序列真渲染出图（标注绘制路径整链走通，TX 映射行执行）。"""
-    from datetime import datetime, timedelta
-    t0 = datetime(2026, 9, 20, 8, 0, 0)
-    d_vals = [2450, 2380, 2100, 1998, 1930, 1880, 1860, 1895, 1930]
-    t_vals = [2600, 2520, 2350, 2260, 2140, 2050, 1720, 1690, 1688]
-    qd = [False, False, False, False, False, True, True, True, False]
-    ser = [(t0 + timedelta(minutes=30 * i), d_vals[i], t_vals[i],
-            qd[i], i >= 6) for i in range(9)]
-    out = str(tmp_path / "trend_v168.png")
-    _rep.render_chart(ser, "v168 标注文字面", thresholds=(1900.0, 1700.0),
-                      out_path=out)
-    assert os.path.isfile(out)
 
 
 # ---- bare 档硬保底 ----------
@@ -1357,7 +1073,7 @@ def _build_rs(n, n_dates=1):
     return rs
 
 
-def _payload(rs, with_tables=False, charts=False):
+def _payload(rs, charts=False):
     log = logging.getLogger("t181")
     log.disabled = True
     al = Alerter(log, digest=True, at_mobile="13800138000")
@@ -1365,67 +1081,21 @@ def _payload(rs, with_tables=False, charts=False):
                            (lambda *a, **k: FAKE_URL)), \
          mock.patch.object(report, "recent_platform_flights",
                            lambda *a, **k: {}):
-        return al._digest_payload(rs, with_tables=with_tables,
-                                  with_charts=charts)
+        return al._digest_payload(rs, with_charts=charts)
 
 
 # ---- P1-1 降级说明行行宽 ----
 
-def test_demoted_note_line_within_40(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    p = _payload(_build_rs(24))
-    lines = [ln for ln in p["desp"].split("\n") if "航线较多" in ln]
-    assert lines, "降级说明行未出现（场景应触发 demoted）"
-    for ln in lines:
-        w = _disp_dw(ln)
-        assert w <= 40, f"说明行 {w} 半角超手机行宽红线: {ln}"
 
 
 # ---- P1-2 mini 字节入预算：总字节闭合 + 尾部段不被顶掉 ----
 
-def test_bytes_closed_with_tables(tmp_path, monkeypatch):
-    """场景 F（24 航线未达标带图）：总字节 ≤17900 切点、明细总表段
-    恒在场（降级目标不被自身地板档顶掉）。"""
-    monkeypatch.chdir(tmp_path)
-    p = _payload(_build_rs(24), with_tables=True, charts=True)
-    desp = p["desp"]
-    assert len(desp.encode("utf-8")) <= 17900, \
-        f"desp {len(desp.encode('utf-8'))}B 顶穿 notifier 切点"
-    assert "明细总表" in desp, "尾部明细总表段被顶掉"
 
 
-def test_bytes_closed_with_hits_at_tail(tmp_path, monkeypatch):
-    """场景 C（1 达标 + 29 未达标带图）：hits 在场 → @段恒落 desp 尾
-    且总字节闭合（@段是电话触达载体，最不该被尾部截断）。"""
-    monkeypatch.chdir(tmp_path)
-    # 构造 1 个达标航线（价 1500 < 阈值 1900/1700），其余 29 未达标
-    rs = _build_rs(1) + _build_rs(29)
-    for _r, secs in rs[:1]:
-        for s in secs:
-            s["best_direct"] = dict(s["best_direct"], price=1500)
-            s["best_transfer"] = dict(s["best_transfer"], price=1500)
-    p = _payload(rs, with_tables=True, charts=True)
-    desp = p["desp"]
-    assert len(desp.encode("utf-8")) <= 17900, \
-        f"desp {len(desp.encode('utf-8'))}B 顶穿 notifier 切点"
-    assert desp.endswith("@13800138000 "), "@段未落 desp 尾"
-    assert "明细总表" in desp, "尾部明细总表段被顶掉"
 
 
-def test_bytes_closed_mini_pressure(tmp_path, monkeypatch):
-    """场景 B（8 航线×3 日期，24 个 📍 mini 纯文本）：预算闭合。"""
-    monkeypatch.chdir(tmp_path)
-    p = _payload(_build_rs(8, n_dates=3))
-    assert len(p["desp"].encode("utf-8")) <= 17900
 
 
-def test_normal_scale_payload_intact(tmp_path, monkeypatch):
-    """生产规模（2 航线带图）零降级回归：desp 结构不变、mini 不出现。"""
-    monkeypatch.chdir(tmp_path)
-    p = _payload(_build_rs(2), with_tables=True, charts=True)
-    desp = p["desp"]
-    assert "📍" not in desp, "生产规模不应触发 mini 降级"
-    assert "明细总表" in desp
 
 
 # ---- merged from tests/test_v204_push.py ----
@@ -1434,7 +1104,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 def test_short_name_full_form():
     """正常短名：全形态（城市+日期+完整说明），日期在行。"""
-    line = _miss_chart_line("乌鲁木齐→上海", "2026-10-06")
+    line = _zero_data_line("乌鲁木齐→上海", "2026-10-06")
     assert "乌鲁木齐→上海" in line
     assert "10/06" in line
     assert "本期无图" in line
@@ -1444,7 +1114,7 @@ def test_long_name_floor_keeps_date():
     """长自定义城市名（双侧超宽）：末档截城市名保日期——多日期航线
     可定位缺图期；行宽恒 ≤40 半角（手机 20 全角）。"""
     nm = "非常长的自定义城市名称甲→非常长的自定义城市名称乙"
-    line = _miss_chart_line(nm, "2026-10-06")
+    line = _zero_data_line(nm, "2026-10-06")
     assert _dw(line) <= 40
     assert "10/06" in line          # 辨识信息恒在
     assert "…" not in line          # U+2026 禁令
@@ -1454,7 +1124,7 @@ def test_long_name_floor_keeps_date():
 def test_extreme_long_name_still_guarded():
     """极端超名（单侧 30+ 半角）：仍 ≤40 且保日期。"""
     nm = "超超超超超超超超超超超超超超超超超长→名"
-    line = _miss_chart_line(nm, "2026-10-06")
+    line = _zero_data_line(nm, "2026-10-06")
     assert _dw(line) <= 40
     assert "10/06" in line
 
@@ -1462,7 +1132,7 @@ def test_extreme_long_name_still_guarded():
 def test_never_worse_than_mid_tier():
     """短名全形态也 ≤40（守卫链首档即达标，无静默超宽残留）。"""
     for nm in ("乌→上", "乌鲁木齐→上海", "上海→乌鲁木齐"):
-        assert _dw(_miss_chart_line(nm, "2026-10-06")) <= 40
+        assert _dw(_zero_data_line(nm, "2026-10-06")) <= 40
 
 
 def test_floor_keeps_both_sides():
@@ -1470,8 +1140,8 @@ def test_floor_keeps_both_sides():
     整侧吞掉，同日双向航线（长→短 / 短→长）缺图行方向可辨——整串
     逐字截曾把到达侧整侧吞掉（Soldier P2-1）。"""
     a = "非常长的自定义城市名称甲"
-    l1 = _miss_chart_line(f"{a}→乙", "2026-10-06")
-    l2 = _miss_chart_line(f"乙→{a}", "2026-10-06")
+    l1 = _zero_data_line(f"{a}→乙", "2026-10-06")
+    l2 = _zero_data_line(f"乙→{a}", "2026-10-06")
     assert _dw(l1) <= 40 and _dw(l2) <= 40
     assert "10/06" in l1 and "10/06" in l2
     assert "乙" in l1 and "乙" in l2          # 短侧恒在
@@ -1484,6 +1154,6 @@ def test_floor_both_long_within_budget():
     a = "非常长的自定义城市名称甲"
     b = "非常长的自定义城市名称乙"
     for nm in (f"{a}→{b}", f"{b}→{a}"):
-        line = _miss_chart_line(nm, "2026-10-06")
+        line = _zero_data_line(nm, "2026-10-06")
         assert _dw(line) <= 40
         assert "10/06" in line

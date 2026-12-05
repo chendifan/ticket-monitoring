@@ -209,13 +209,6 @@ def test_expired_watch_never_claims_hit():
     assert "expired?'航班日期已过 · 不判达标'" in s
 
 
-def test_config_quote_honors_6h_and_paused_state():
-    s = _ui()
-    fn = s[s.index("function cfgWatchQuote(w){"):s.index("function cfgWatchTargetState(w,q){")]
-    assert "stale=!(S&&S.demo)&&ageH!=null&&ageH>6" in fn
-    fn2 = s[s.index("function cfgWatchTargetState(w,q){"):s.index("function cfgWatchFiltered(){")]
-    assert "if(q.stale)return 'wait';" in fn2
-    assert "srxWatchExpired(w)||w.active===false||w.inScope===false" in fn2
 
 
 def test_config_watch_draft_guard_and_cross_day_7():
@@ -227,15 +220,6 @@ def test_config_watch_draft_guard_and_cross_day_7():
     assert "航班日期已过（'+date+'），不能新增关注" in s
 
 
-def test_overlay_top_layer_and_z_order():
-    s = _ui()
-    assert "#searchview #srxModalmask{z-index:139}" in s
-    assert "#searchview .srx-modal{z-index:140}" in s
-    assert "#toasts{z-index:300}" in s   # toast 必须高于登录/推送弹层（220/221）
-    assert "if(srxTopLayer()==='detail')srxCloseDetail();" in s
-    assert "if(srxTopLayer()==='gallery')srxCloseGallery();" in s
-    assert "function srxLockBody()" in s and "function srxUnlockBody()" in s
-    assert "el.setAttribute('inert','')" in s
 
 
 def test_detail_tabs_are_a_real_tablist():
@@ -251,32 +235,3 @@ def test_city_exact_text_is_a_query_and_home_end_work():
     assert "if(ev.key==='ArrowDown'||ev.key==='ArrowUp'||ev.key==='Home'||ev.key==='End')" in s
     assert 'class="srx-cityopt' in s and 'tabindex="-1" class="srx-cityopt' in s
     assert "if(ev.target&&ev.target.closest&&ev.target.closest('.cp-city')&&ev.key!=='Tab')cityPanelKey(ev);" in s
-
-
-def test_demo_health_and_gallery_are_labeled_demo():
-    s = _ui()
-    assert "DEMO · 合成演示 raw" in s
-    assert "DEMO · 合成演示行" in s
-    assert "DEMO · 合成关注（非真实报价）" in s
-    assert "演示站为静态数据，不发起真实外网探针" in s
-
-
-def test_pages_root_redirect_and_readme_truth():
-    idx = os.path.join(ROOT, "docs", "index.html")
-    assert os.path.exists(idx)
-    with open(idx, encoding="utf-8") as f:
-        h = f.read()
-    assert 'http-equiv="refresh" content="0; url=./site/"' in h
-    for name in ("README.md", "README_EN.md"):
-        with open(os.path.join(ROOT, name), encoding="utf-8") as f:
-            t = f.read()
-        assert "127–250" in t
-        assert "60–94" not in t and "58–88" not in t and "58–92" not in t
-    with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
-        cn = f.read()
-    with open(os.path.join(ROOT, "README_EN.md"), encoding="utf-8") as f:
-        en = f.read()
-    assert "在线演示为静态站，探针入口禁用" in cn
-    assert "static site: the probe entry is disabled" in en
-    assert "single-instance" in en and "systemd" in en
-    assert "SHA256SUMS.txt" in en

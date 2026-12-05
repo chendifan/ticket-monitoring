@@ -35,18 +35,14 @@ _FP_MOBILE = {"ua": ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like "
 _TUNIU_URL = "https://flight-api.tuniu.com/query/queryCheapTickets"
 _CTRIP_URL = ("https://m.ctrip.com/restapi/soa2/15380/bjjson/"
               "FlightIntlAndInlandLowestPriceSearch")
-# 主题榜（r319d）：swift 机票频道首页「国内低价榜」价格填充接口——
 # 出发地可控（dcs.code 双槽换出发地即换榜，SHA 变体实测），目的地=
 # 渠道运营策展组（bd_* 语义未逆向），每条带官方 H5 深链
 _CTRIP_BD_URL = "https://m.ctrip.com/restapi/soa2/19728/fuzzySearch"
-# 飞猪 PC 特价航班榜（r319e）：普通 GET JSONP，免 cookie 免签名——
 # H5 rx-home 的 mtop 签名闸在 PC 面完全绕开（agent E 实证）；出发地
 # 用城市码（BJS 非 PEK），18 条/请求价格升序
 _FLIGGY_BD_URL = "https://r.fliggy.com/rule/domestic"
-# 飞猪单航线低价日历（r325 国际实证，国内同源）：零 cookie JSONP，
 # 一次请求返回 leaveDate 起的连续日价；Referer 缺失会被 WAF 拒
 _FLIGGY_CAL_URL = "https://r.fliggy.com/cheapestCalendar/pc"
-# 同程 H5 低价日历（r368 实证：POST JSON 无登录/无签名/无验证码；
 # 国际窗口 90 天、国内 180 天；channel=4 国内外通用，10060 国际无数据）
 _TC_CAL_URL = ("https://wx.17u.cn/cheapflights/bffapi/cheapflightapi/"
                "lowestprice/queryCalendarLowestPrice")
@@ -201,7 +197,6 @@ def fetch_ctrip_board(from_code: str, from_name: str, start_date: str,
     """携程 19728 特价搜索榜（出发地→全中国多目的地低价，每条带
     官方深链）。失败返回 None。
 
-    payload=PC 特价机票页变体（r319f 实证，agent E）：source=
     online_special_search + acs DOMESTIC_ALL——223 路线/446 价格点/
     31 连续日（vs themeboard 策展组 5 条，~89 倍覆盖），schema 与
     themeboard 完全同构（解析层复用）；出发地 dcs[0].code 可控
@@ -326,7 +321,6 @@ def fetch_fliggy_board(from_code: str, start_date: str, end_date: str,
     """飞猪 PC 特价航班榜（出发城市→多目的地低价，18 条/请求价格
     升序）。失败返回 None。
 
-    普通 GET JSONP 免 cookie 免签名（r319f 实证：H5 mtop 签名闸只在
     rx-home，PC 面完全绕开）；routes 用城市码（BJS 非 PEK，机场码
     0 条实测）；startDate/endDate 窗实证 3/7 天形态。trust_env 恒
     False，proxy 语义同 fetch_tuniu_board。"""

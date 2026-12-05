@@ -14,7 +14,6 @@ def setup_logger(log_path: str, name: str = "ticket-monitor") -> logging.Logger:
 
     fh = RotatingFileHandler(log_path, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8")
     fh.setFormatter(fmt)
-    # apscheduler 警告接入同一文件（r326 挂死案：max_instances=1 触发层
     # 静默跳轮走专用 logger，未接入文件=排程层零痕迹纯静默）
     ap = logging.getLogger("apscheduler")
     if not ap.handlers:

@@ -434,43 +434,8 @@ class TestSentinelBatch7:
 
 # ---- 推送层：剥注单源 / compare biz / 总表次行第七批词面 ----
 
-def test_notifier_mkt_note_single_source():
-    """行情注剥除词表收口 _MKT_NOTE_DUPS 单源（审校）：
-    手抄两份清零，定义+双消费在位；_alert_body 剥注行为不回退。
-     收编投影：尾两位改挂 TIER_TRANSCRIBE/TIER_FULL（前两位
-    标点变体留本地），行为等价由 _alert_body 断言守护。"""
-    import core.notifier as _n
-    from core.notifier import _alert_body, _MKT_NOTE_DUPS
-    src = open(_n.__file__, encoding="utf-8").read()
-    assert src.count("_MKT_NOTE_DUPS") >= 3
-    # 投影等价：四元组值面与 定版逐字节一致（r302 换词后第二位随
-    # alerter._MKT_NOTE 投影=「·行情」）
-    import core.alerter as _al
-    assert _MKT_NOTE_DUPS == ("（行情价）", _al._MKT_NOTE,
-                              "行情价", "行情破线")
-    assert "行情破线" not in _alert_body("差￥570 行情破线")
 
 
-def test_notifier_tts_tail_no_ellipsis():
-    """TTS 绑定通道（ntfy/短信）截断尾注去 …（审校）：
-    U+2026 播报成「。。。」定律同族。"""
-    import core.notifier as _n
-    src = open(_n.__file__, encoding="utf-8").read()
-    assert '"…（已截断"' not in src
-    assert '"…（已截断）"' not in src
-
-
-def test_cancel_rate_alert_constant_single_source():
-    """取消率阈值单源 core.alerter.CANCEL_RATE_ALERT，report import
-    消费、本地字面量清零。"""
-    from core.alerter import CANCEL_RATE_ALERT
-    src = open(os.path.join(os.path.dirname(
-        os.path.dirname(os.path.abspath(__file__))),
-        "report.py"), encoding="utf-8").read()
-    assert "CANCEL_RATE_ALERT" in src
-    import re as _re
-    assert not _re.search(r"取消率.*?>=\s*1[0-9]", src)
-    assert 10 <= CANCEL_RATE_ALERT <= 30
 
 
 def test_compare_rows_biz_field():
@@ -490,56 +455,8 @@ def test_compare_rows_biz_field():
     assert rows2[0]["biz"] == ""
 
 
-def test_render_table_batch7_smoke(tmp_path):
-    """总表渲染烟测：第七批词面（廊桥/取消率门控/廉航/舱位括注/
-    compare 公务词条）真实 PIL 渲染无异常。"""
-    from PIL import Image
-    if not has_cjk_font():
-        pytest.skip("渲染烟测依赖 Windows 中文字体度量（CI 无雅黑）")
-    from report import render_flights_table
-    f = {"price": 2200, "code": "9C8846", "name": "春秋9C8846",
-         "depTime": "16:40", "arrTime": "21:30", "depDate": "2026-10-06",
-         "arrDate": "2026-10-06", "transCity": "", "crossDayDesc": "",
-         "totalDuration": "4时50分", "cabin": "经济舱", "cabinCode": "Y",
-         "plane": "空客321", "planeSize": "中型机", "bridgeRate": 80,
-         "cancelRate": 27, "lcc": True, "prate": "92", "meal": "",
-         "baggage": "无托运行李", "discount": "5.1折", "fewTicket": "少量",
-         "shareCarrier": "", "depTerminal": "", "arrTerminal": "T1",
-         "depAirport": "乌鲁木齐天山", "arrAirport": "虹桥",
-         "_platform": "qunar", "stopover": False}
-    comp = {"label": "春秋9C8846", "dep": "16:40", "arr": "21:30",
-            "trans": "", "cross": "", "lay": "", "stopCity": "",
-            "chain": [("去哪儿", 2200, "经济舱"), ("携程", 2340, "经济舱")],
-            "biz": 7870, "save": 140, "outlier": False}
-    out = str(tmp_path / "t.png")
-    render_flights_table([("direct", [f]), ("compare", [comp])],
-                         "测试标题", out_path=out)
-    # 下限留字体渲染差异余量：CI Noto 与本地 msyh 的 PNG 体积差约
-    # 2%（实测 19837 vs 本地 >20000），语义下限=图片有实质内容。
-    assert os.path.exists(out) and os.path.getsize(out) > 15000
-    Image.open(out).verify()
 
 
-def test_render_table_cancel_gate_low_no_word(tmp_path):
-    """cancelRate 常态值（<CANCEL_RATE_ALERT）不出词——门控防次行
-    容量回退率系统性抬升（教训）。"""
-    from PIL import Image
-    if not has_cjk_font():
-        pytest.skip("渲染烟测依赖 Windows 中文字体度量（CI 无雅黑）")
-    from report import render_flights_table
-    f = {"price": 2200, "code": "CZ6981", "name": "南航CZ6981",
-         "depTime": "16:40", "arrTime": "21:30", "depDate": "2026-10-06",
-         "arrDate": "2026-10-06", "transCity": "", "crossDayDesc": "",
-         "totalDuration": "4时50分", "cabin": "经济舱",
-         "plane": "空客321", "planeSize": "中型机",
-         "cancelRate": 3, "bridgeRate": 90, "prate": "97",
-         "meal": "正餐", "baggage": "免费托运20KG",
-         "depTerminal": "", "arrTerminal": "T2",
-         "depAirport": "乌鲁木齐天山", "arrAirport": "虹桥",
-         "_platform": "tongcheng", "stopover": False}
-    out = str(tmp_path / "t.png")
-    render_flights_table([("direct", [f])], "t", out_path=out)
-    assert Image.open(out).size[0] > 0
 
 # ---- __main__ from tests/test_v1555_fields.py ----
 

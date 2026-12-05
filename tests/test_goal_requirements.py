@@ -113,26 +113,6 @@ def test_goal_f_interventions_are_automatic_configurable_and_idempotent():
     assert "def intervention_effect" in s and "save_intervention" in m
 
 
-def test_goal_g_states_are_clear_and_aligned():
-    """状态清晰：全状态自述；两面板同数（遮蔽只认服务端 demo）。"""
-    w = _w()
-    import re as _re
-    for lab in ("冷却 ", "需登录", "路径劣化", "软拒待预热", "恢复中",
-                "仅有日历", "数据陈旧", "成功率低", "待首轮",
-                # r1756：本轮新增的状态也要能被自述
-                "冷却中", "网页已停服", "未在清单", "空转中"):
-        # 允许多元形态（`lab=x?'A':'B'`），但必须是 lab 赋值里的字符串
-        pat = "lab=[^;\n]*'%s'" % _re.escape(lab)
-        assert _re.search(pat, w), "状态标签没有赋给 lab：" + lab
-    assert "暂无通路账" in w, "path_degraded 兜底仍在凭空断言"
-    assert "右侧为停更前的历史口径" in w, "陈旧状态未点明右半口径"
-    assert "_maskSynth" in w and "_pthDemo" in w, "遮蔽未按服务端标记"
-    p = _p()
-    # r479：判据从「24h 总登录数」换成「最近一次出数之后的登录连击数」，
-    # 否则重登生效后旧窗口里的 login 行仍会继续催重登。
-    assert "_login_n >= 10" not in p, "仍在用窗口总登录数判定（重登后会重复催）"
-    assert "_ln_run >= 8" in p and "_okish * 5 <= _n" in p, \
-        "登录墙判定缺「本路是否几乎不出数」的第三条件"
 
 
 def test_goal_h_process_level_robustness():

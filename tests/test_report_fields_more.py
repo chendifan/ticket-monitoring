@@ -97,35 +97,6 @@ def test_ctrip_cabin_code_dirty_values_still_rejected():
 
 # ---- 渲染层：括注门同步放宽（值域扩充消费点等值门同步律）----
 
-def test_report_cabin_annotation_two_char(monkeypatch, tmp_path):
-    """PNG 总表次行括注「经济舱(B0)」：cabinCode 两字符形态与单字母
-    同律出括注（退改等级之根）；qunar R2/R3 既有两字符码同样受益。"""
-    if not has_cjk_font():
-        pytest_skip = __import__("pytest").skip
-        pytest_skip("渲染烟测依赖中文字体度量（CI 无雅黑）")
-    import report as _rep
-    seen = []
-    _orig = _rep._fit_text
-
-    def _spy(d, txt, *a, **kw):
-        seen.append(str(txt))
-        return _orig(d, txt, *a, **kw)
-
-    monkeypatch.setattr(_rep, "_fit_text", _spy)
-    f = {"price": 2550, "code": "AQ1733", "name": "北部湾航空AQ1733",
-         "depTime": "21:10", "arrTime": "02:35", "depDate": "2027-02-13",
-         "arrDate": "2027-02-14", "transCity": "", "crossDayDesc": "",
-         "totalDuration": "5时25分", "cabin": "经济舱", "cabinCode": "B0",
-         "plane": "", "planeSize": "", "lcc": False,
-         "prate": "", "meal": "", "baggage": "", "discount": "",
-         "fewTicket": "", "shareCarrier": "",
-         "depTerminal": "", "arrTerminal": "",
-         "depAirport": "", "arrAirport": "",
-         "_platform": "ctrip", "stopover": False}
-    out = str(tmp_path / "t.png")
-    _rep.render_flights_table([("direct", [f])], "测试标题", out_path=out)
-    assert any("经济舱(B0)" in s for s in seen), \
-        f"两字符括注未出，实绘: {[s for s in seen if '经济舱' in s]}"
 
 def _has_cjk_font():
     """本机是否有可用的中文字体（不写死任何盘符/安装路径）。
@@ -378,42 +349,6 @@ def test_fliggy_recheck_guards():
 
 # ---- report：freeimage 连败退避（观测 P2） ----
 
-def test_freeimage_backoff_skips_after_streak(monkeypatch, tmp_path):
-    """freeimage 连败 ≥3 跳过主床（每 10 次上传重探一次，成功即清零
-    回归永久图床）——主床 400 封禁期不再每轮打注定失败的请求。
-    r199 后跳档返回 None 交文本兜底（pixhost 死链已撤出降级链）。"""
-    import report as _rep
-    st = _rep._FREEIMG_STATE
-    old = dict(st)
-    log = logging.getLogger("t158img")
-    png = tmp_path / "x.png"
-    png.write_bytes(b"\x89PNG\r\n")
-    try:
-        st.update(n=0, probe=0)
-        calls = {"free": 0}
-
-        def _boom(*a, **k):
-            calls["free"] += 1
-            raise RuntimeError("400/111")
-
-        monkeypatch.setattr(_rep.httpx, "post", _boom)
-        for _ in range(3):          # 连败 3：次次都试主床
-            assert _rep.upload_freeimage(str(png), log) is None
-        assert calls == {"free": 3}
-        for _ in range(10):         # 第 4 次（probe=1）重探，5-13 跳过
-            assert _rep.upload_freeimage(str(png), log) is None
-        assert calls == {"free": 4}
-        # 第 14 次 probe=11 又逢重探轮：恢复即清零回归主床常态
-        def _ok(*a, **k):
-            calls["free"] += 1
-            return type("R", (), {"text": "", "json": lambda s: {
-                "image": {"url": "iili://ok"}}})()
-        monkeypatch.setattr(_rep.httpx, "post", _ok)
-        assert _rep.upload_freeimage(str(png), log) == "iili://ok"
-        assert st["n"] == 0
-    finally:
-        st.clear()
-        st.update(old)
 
 
 # ---- 推送审校 P2：hits 行前缀入量纲 / 全线价分支守卫 ----
@@ -443,16 +378,3 @@ def test_hits_lines_quote_prefix_in_budget():
     assert 'f"{head}' in src             # 新拼行（前缀已入量纲）
 
 
-def test_channel_market_mins_line_guarded():
-    """「全线价」分支（图挂兜底）套 _fit_line：现役短渠道名下主形态
-    46 半角本就超宽（审校 demo 复现），降级短尾档后 ≤40 且保
-    渠道+价格+全线价核心判据。"""
-    from core.alerter import Alerter, _disp_dw
-    al = Alerter(logging.getLogger("t158push"))
-    desp = al._channel_market_lines(
-        [{"platform_mins": {"ctrip": 1234.0}, "plat_top3": {}}])
-    lines = [l for l in desp.splitlines() if l.strip()]
-    assert lines, desp
-    for l in lines:
-        assert _disp_dw(l) <= 40, l
-    assert "全线价" in lines[0] and "￥1234" in lines[0]

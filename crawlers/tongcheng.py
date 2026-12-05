@@ -1,6 +1,6 @@
 """同程旅行机票：m.ly.com H5 + 手机UA + XHR 拦截
 
-同程旅行（17u / ly.com）与智行同源，价格与携程/飞猪存在差异。
+同程旅行（17u / ly.com），价格与携程/飞猪存在差异。
 H5 入口为 m.ly.com 机票预订页 book1，列表通过 XHR 异步加载。
 
 首跑请保持 debug=true，解析不到价格会把所有捕获的 XHR dump 到
@@ -65,16 +65,13 @@ class TongchengCrawler(BaseCrawler):
     XHR_KEYS = [
         "flightbffv2/book1/flights",
         "connection/flights",
-        # 国内 **PC** 列表（r805 实测）：r258 曾判「PC 无实现」，证据是
         # 「无头下列表卡片不渲染」——那说的是**页面**，接口一直有数据
-        # （debug/tc_pc_list.json 14 条）。2026-10-31 真浏览器实测：
         # www.ly.com/flights/itinerary/oneway/SHA-BJS 页面 200、
         # 站点自己发 getflightlist、返回 64 条航班、页面渲染 296 个
         # 候选块；`productPrices` 与页面可见「¥650 起」**逐条相等**
         # （515/515、650/650，cot=40 不进价）——同口径，可直接采。
         "getflightlist",
     ]
-    # 国内 PC 列表页（r805）：slug 用 IATA 对，日期走 ?date=
     URL_TPL_PC = ("https://www.ly.com/flights/itinerary/oneway/"
                   "{from_city}-{to_city}?date={date}")
 
@@ -98,7 +95,6 @@ class TongchengCrawler(BaseCrawler):
         "DYG": "张家界",
     })
 
-    # 全国城市超集（r320 全量城市化）：官方字典投影补齐。旧键值保留
     # （DIG=香格里拉/SWA=汕头 旅游名语义不漂移，存量推送词面不变）
     for _c, _n in _CODE_NAME.items():
         if _c not in CITY_NAME:
@@ -107,7 +103,6 @@ class TongchengCrawler(BaseCrawler):
     def login_url(self) -> str:
         return "https://www.ly.com/"
 
-    # ───── 国际支线（r325，调研 _scratch/intl/report_tongcheng.md）─────
     # 一期走 A- 级日历通道（miflightapi/ts/calendar：无登录、结构化、
     # 三航线实测）。**纯 httpx 全 444「非法链接」（会话层校验）——唯一
     # 实证通路 = Playwright 环境**：iflight 入口页养会话（as-sdk 初始
@@ -172,8 +167,6 @@ class TongchengCrawler(BaseCrawler):
         fn = self.CITY_NAME.get(fc) or city_short_of(fc)
         tn = self.CITY_NAME.get(tc) or city_short_of(tc)
         try:
-            # r1063 T257：留一个"今天"接缝。窗历窗口是相对今天算的，
-            # 测试里硬编码日期会**跨天变红**（2026-11-10 那天 14 条集体失败）；
             # 生产不设该属性，行为完全不变。
             today = str(getattr(self, "_today_override", "") or "") or \
                 _date.today().isoformat()
@@ -335,7 +328,6 @@ class TongchengCrawler(BaseCrawler):
             return price, tax, transfer, str(pt.get("RD") or "")
         return price, tax, transfer
 
-    # 国际真实明细（2026-10-23 实测）：桌面 book1 会跳到 H5
     # m.ly.com/tiflight/book1，原站服务端直出航班卡片（SHA→OSA 52 条，
     # 含航班号/起降时刻/机场/机型/余票/含税总价）。桌面 ts/list 在
     # 无会话时 444 门拒，故明细主路径取 H5 DOM；无痕上下文会跳
@@ -550,18 +542,15 @@ class TongchengCrawler(BaseCrawler):
         results: List[FlightPrice] = []
         fc, tc = (airport_city_code(from_city.upper()),
                   airport_city_code(to_city.upper()))
-        # 国际往返（2026-11-03 实测）：登录档案下 book1 RT 页直接取
         # miflightapi/ts/list；每条 res 的 tp 是含税总价、lng 带两段航班。
         # 只采渠道自算总价，不做两段单程相加。
         if ret_date:
             return self._fetch_intl_rt(from_city, to_city, dates, ret_date)
-        # r384：定时面先走窗历（单 HTTP/航线、90 天窗口、价格与页内
         # 签名日历逐日同值）——逐日启浏览器的 ts/calendar 需页会话
         # 签名，裸请求恒 444「非法链接」，这是同程国际长期零数据的
         # 真因。探针面仍优先真实明细（人要的是航班号/时刻），窗历只
         # 兜住没有明细的日期。
         if not ret_date:
-            # 链路闸门（r1063 T8）：窗历这条通路被策略停用/冷却时**只跳过
             # 它**——探针面仍走页内真实列表（人要的是明细），定时面到此为止
             # （页内日历对本渠道恒 444，硬打只会刷出一串假现场）。
             if not self.path_gate("窗历", "intl"):
@@ -582,8 +571,6 @@ class TongchengCrawler(BaseCrawler):
                     "，同轮复用窗口 %s" % win["span"] if win["cached"]
                     else "")
                 for d in sorted(covered):
-                    # 成功路径也要留地址（r407）：此前只有被拦状态才记 URL，
-                    # 出数时 request_url 恒空——事后无法复现"同一请求当时
                     # 返回了什么"。注意窗历的真实端点是 special.py 里的
                     # POST 地址（wx.17u.cn/cheapflights/bffapi/…），
                     # 不是 INTL_CALENDAR_API（那是已被签名门拒的 ts/calendar），
@@ -731,7 +718,6 @@ class TongchengCrawler(BaseCrawler):
         fc, tc = (airport_city_code(from_city.upper()),
                   airport_city_code(to_city.upper()))
         results: List[FlightPrice] = []
-        # 链路闸门（r1063 T8）：国际往返这条通路被策略停用时如实返回空
         # （不启浏览器；往返与单程各自独立记账，互不连坐）。
         if not self.path_gate("往返", "intl"):
             return results
@@ -873,7 +859,6 @@ class TongchengCrawler(BaseCrawler):
                           dates: List[str], fc: str, tc: str,
                           ret_date: str = "") -> List[FlightPrice]:
         results: List[FlightPrice] = []
-        # 链路闸门（r1063 T8）：页内日历/明细这条通路被策略停用时如实
         # 返回空（不启浏览器），由调用方按已有的「无覆盖」口径记账。
         if not self.path_gate("日历", "intl"):
             return results
@@ -946,7 +931,6 @@ class TongchengCrawler(BaseCrawler):
                                 detail=_lf[1],
                                 ms=int((time.time() - t_list) * 1000))
                         else:
-                            # 列表页拿不到且无失败证据（r403）：没有"明确
                             # 无票"依据时不断言无票，记 error 供排查。
                             self.path_note(
                                 "H5列表", "error", date=date,
@@ -973,12 +957,9 @@ class TongchengCrawler(BaseCrawler):
                 # 主路径=页内 credentials fetch（调研探针 p7 桌面上下文
                 # 成功实证；as-sdk 签名随页内会话）。兜底 ctx.request
                 # （共享 cookie 但缺 as-sdk 页面签名面，444 形态见
-                # 校准 R6）。页内异步 promise 曾被 GC（R6 首拍）——
                 # 预热 5s 已在上方，偶发即记警告走兜底
                 try:
-                    # 页内 fetch 注入 15s AbortSignal（r326 挂死治本：
                     # page.evaluate 设计上无超时，页内 promise 不 settlement
-                    # 时 worker 泊车——00:33 资源耗尽后泊车曾把路由级
                     # 栅栏焊死 30min）。超时 reject 走 except→ctx.request
                     # 兜底；渲染进程已死形态由路由级栅栏总超时兜底
                     r = page.evaluate(
@@ -1034,7 +1015,6 @@ class TongchengCrawler(BaseCrawler):
                             if _parsed else "")
                     if _code == "444" or "非法链接" in (body or ""):
                         # 请求形态门拒（不是无航班、也不是账号未登录）：
-                        # r384 实证 calendar 不在站点 as-sdk 的 hook 白名单
                         # （只有 search/list/submitOrder），手工打的同形
                         # URL 一样回 444——所以这不是"重登能好"的登录
                         # 问题。归 soft_reject（下一轮强制预热），并如实
@@ -1081,7 +1061,6 @@ class TongchengCrawler(BaseCrawler):
                             "[tongcheng][intl] %s 日历响应缺 data 对象"
                             "（body %dB）", date, len(body))
                     else:
-                        # 日历确实回了、只是该日无报价（r405）：这是"那天
                         # 没有可报价的航班"，属真正的 empty。但旧文案写
                         # 「未拿到该日报价」，读起来像"我们没取到"——同一
                         # 句话被理解成失败，会让读者去查一个没坏的东西。
@@ -1163,7 +1142,6 @@ class TongchengCrawler(BaseCrawler):
                 "price": float(atp),
                 "return_price": float(atpd),
                 "outbound_lowest": (float(lp) if lp is not None else None),
-                # 2026-11-02 真报文复核：fps[] 是**去程**航班（dt/ddate 同值），
                 # atpd 才是配对返程段价；atp=lp+atpd 是总价。
                 "flight": str(f.get("fn") or ""),
                 "dep": str(f.get("dt") or ""),
@@ -1185,7 +1163,6 @@ class TongchengCrawler(BaseCrawler):
         """
         import httpx
         fc, tc = from_city.upper(), to_city.upper()
-        # 链路闸门（r1063 T8）：国内往返接口被策略停用时如实返回空
         # （一条请求都不发，也不把单程价顶上来）。
         out: List[FlightPrice] = []
         if not self.path_gate("往返", "round_trip"):
@@ -1253,24 +1230,19 @@ class TongchengCrawler(BaseCrawler):
     def fetch(self, from_city: str, to_city: str, dates: List[str],
               ret_date: str = "") -> List[FlightPrice]:
         self.path_reset()
-        # 国际分流（r325，report_tongcheng.md）：A- 级日历通道
         if is_intl_route(from_city, to_city):
             return self._fetch_intl(from_city, to_city, dates,
                                     ret_date=ret_date)
-        # 国内往返（r815h）：book1/flights 单程列表页没有返程总价，
         # 但同程自己的 frbook1 页会调 book1/roundtrips，接口直接给
-        # atp=组合总价（atp == lp + atpd，2026-11-02 真报文 210/210）。
         # 裸 httpx 即 200，不需要页面签名——只采接口自己的 atp，
         # 绝不把两段单程相加冒充往返。
         if ret_date:
             return self._fetch_dom_rt(from_city, to_city, dates, ret_date)
         results: List[FlightPrice] = []
-        # 国内 PC 先跑（r805）：PC 的 getflightlist 一次给全量航班（实测
         # 64 条），比 H5 虚拟列表更完整；它能出数的日期就别再让 H5 跑一遍
         # （省一次浏览器导航，也避免两条通路对同一天给出不同最低价）。
         # PC 挂掉不影响整轮——缺的日期继续走 H5。
         pc_map: dict = {}
-        # 链路闸门（r1063 T8）：PC 通路被策略停用/冷却时**只跳过它**——
         # pc_map 保持空，全部日期照常走 H5，不 return 整个查询。
         if self.path_gate("PC", "domestic"):
             try:
@@ -1295,7 +1267,6 @@ class TongchengCrawler(BaseCrawler):
         dates = [d for d in dates if not (pc_map.get(d) or [])]
         if not dates:
             return results
-        # 链路闸门（r1063 T8）：H5 被停用时只交出 PC 已出的行
         # （results 里已有的日期照常返回），不把整条查询判死。
         if not self.path_gate("H5", "domestic"):
             return results
@@ -1340,11 +1311,9 @@ class TongchengCrawler(BaseCrawler):
                             # 含 fps 键）+DB 哨（extra 含 transCity 行的
                             # MAX(fetched_at) 翻新）；恢复期复核清单：
                             # fwbqs 载体/ss[1].amn 二段机型/fp.rs 词面
-                            # （r338 复核：cls[].tag「延误取消免费改」
                             # 词面已在断供前代现身，与 book1「航班延误
                             # 取消，免费退改」同语义，transferService
                             # 并串出口已承载=零增量不采，该项结案改记；
-                            # 原调研 _scratch/r326_survey_tongcheng_
                             # fliggy.md §三）
                             # 中转报文一期解析：必须解析落库，不许仅落 dump
                             flights.extend(
@@ -1354,7 +1323,6 @@ class TongchengCrawler(BaseCrawler):
                             flights.extend(self._extract_flights(item.get("text", "")))
                     if price is not None and not flights:
                         # 仅头条价无明细：拒落价防污染（对齐 qunar 同款守卫）
-                        # ——裸价曾绕过 0.5x 幻觉价守卫直入阈值告警/去抖
                         # 基准；站点改版（fl 键失效）时 lp 仍会给价
                         self.logger.warning(
                             "[tongcheng] %s 头条价 ￥%.0f 无任何明细"
@@ -1363,7 +1331,6 @@ class TongchengCrawler(BaseCrawler):
                     if price is not None:
                         best = min(flights, key=lambda f: f["price"]) if flights else None
                         # 价格一律取「有票明细最低」：lp 来自日历/中转区时
-                        # 曾与明细错配——中转价挂在直飞航班上参与阈值判
                         # 定，用户按推送找到的是另一班（0.5x 守卫只拦得
                         # 住 >2 倍背离）。lp 降级为交叉校验
                         if best:
@@ -1399,7 +1366,6 @@ class TongchengCrawler(BaseCrawler):
                             _body = ""
                         _blocked = bool(re.search(
                             r"验证码|人机验证|滑动验证|拖动|安全验证|拼图", _body))
-                        # r388：只认真登录墙文案（页头链接不算）
                         _sig = classify_text(_body, str(page.url))
                         _login = bool(_sig and _sig.status == "login")
                         self.path_note(
@@ -1489,7 +1455,6 @@ class TongchengCrawler(BaseCrawler):
                     else:
                         # 「没拿到 getflightlist」是**我们没取到响应**，
                         # 不是「原站这一天没有航班」。记成 empty 会让账本
-                        # 把抓取失败算成真实无票（r403/r411 的空态措辞门禁
                         # 就是抓这个），也让健康度把失败当成功。
                         self.path_note(
                             "PC", "error", date=date, url=url,
@@ -1724,15 +1689,12 @@ class TongchengCrawler(BaseCrawler):
             price = None
             cabin_name = ""
             labels = ""
-            # 观察哨 W-Q1（r268 渠道调研）：lps[].$label「值机需到实际
             # 承运航司柜台办理」中文风险词面 100% 恒定在场（两代
             # 50/50+70/70）——恒定零增量不采（读者全员同词无决策增量）；
             # 按行分化（部分行有/部分行无）即真候选，届时随 labels 出口收。
-            # 观察哨（r313 渠道调研补登记）：lps[].$betterTag 恒 {}
             # 空对象、$showSingle 恒 false（fresh 420/420）——
             # $betterTag 翻非空即「政策营销标签」候选，$showSingle
             # 翻 true 即单政策展示形态事件，全量键 diff 时一并复验。
-            # 观察哨（r338 登记新哨）：lps[].app 恒 "0"（422/422）——
             # 翻非 "0" 即会员/APP 价标记族立项（对齐 mts tt=11/mpk
             # ias·iplr 哨族，全量键 diff 时一并复验）
             left_tickets = None
@@ -1762,14 +1724,12 @@ class TongchengCrawler(BaseCrawler):
                     # 独立判定，不随最低价政策（次低价≠公务舱，串舱即错
                     # 配——ctrip 舱位配对同律）；判定词表与 tuniu
                     # _biz_fare 一致（三渠道同键同协议）。明确不采 cfcps
-                    # （时段聚合价会挂别家航班公务价，B 篇 E1 实锤）。
                     # _has_ticket 同守卫：无票公务价是幻影参考宁缺
                     if (biz_price is None or v < biz_price) and any(
                             re.search(r"公务舱|商务舱|头等舱",
                                       str((pt or {}).get("td") or ""))
                             for pt in policy.get("pts") or []):
                         biz_price = v
-                    # 观察哨（r311 渠道调研）：会员/APP 优惠后到手价族
                     # （lps[].mts tt=11「已/可优惠约¥N」+dps+mpk.dpa，
                     # 额域 7~15 元）——「约」字近似营销口径且 dump 抓自
                     # 登录会话（优惠疑与登录/会员态绑定，生产无登录会话
@@ -1783,10 +1743,8 @@ class TongchengCrawler(BaseCrawler):
                         # 与 ctrip best_qty 无条件复位同律）
                         left_tickets = None
                         few_ticket = None
-                        chaofei = False   # Soldier P1-1：同中转口径
-                        # r256 勘误（r255 挂账①）：舱位/折扣同族脏携带
+                        chaofei = False
                         # 复位——[5.4折公务舱@670, 超惠飞@500] 两政策
-                        # 行，低价胜出后 cabin/discount 曾残留上一政策
                         # 词面（discount 的 not-discount 守卫只防覆盖
                         # 不防残留；舱位词缺行 cabin 残留）。「随最低价
                         # 政策配对」键族在此整组复位，缺词面如实缺省
@@ -1806,7 +1764,6 @@ class TongchengCrawler(BaseCrawler):
                         # 换新键名后顶层再无独立舱位字段
                         for pt in policy.get("pts") or []:
                             td = str((pt or {}).get("td") or "")
-                            # 超惠飞（r255）：春秋「裸价无行李」产品
                             # 标签，白名单精确匹配（值域扩展自然免疫）；
                             # 同政策 fs[ft=7].fcs 缺免费托运码「11」
                             # 互证；qunar H5 已收同族词面
@@ -1818,7 +1775,6 @@ class TongchengCrawler(BaseCrawler):
                             # 折扣；「5.4折经济舱」一次命中双抓，无
                             # 「N折」而含「全价」如实落「全价」，与
                             # tuniu/fliggy discount 同键同值域）。
-                            # 观察哨（r309 观测 dump 双代实证）：10-10
                             # 起本词位恒「全价」塌缩（此前 6.2折/8.3折
                             # 多值），与 qunar「10折」同起窗同「无折扣
                             # 信息」语义位，定性 sts/clct 供给收缩族第
@@ -1941,11 +1897,9 @@ class TongchengCrawler(BaseCrawler):
                 if not isinstance(st, dict):
                     continue
                 # 站点改版标签键 tx→td（新报文 td 881 处、tx 0 处，
-                # DB 实锤 meal/prate 静默全空数日）——双键兼容取先到非空
                 tt = st.get("tt")
                 tx = str(st.get("td") or st.get("tx") or "")
                 if tt == 1 and not prate:
-                    # 100% 曾被 digits[:2] 截成「10」（新航线/短航段常见）：
                     # 取前导 1-3 位整数并限 1-100。新报文文本形如
                     # 「到达准点率97%」（CJK 前缀+百分号后置），须全文
                     # 搜索而非行首锚定
@@ -2016,7 +1970,6 @@ class TongchengCrawler(BaseCrawler):
                 "arrTime": at[11:16],
                 "depDate": dep_d,
                 "arrDate": arr_d,
-                # 「属性不适用即落空串」残留族无值不落键（r241 观测
                 # 立案 7 键收口；transCity 恒空串键随族退役——中转
                 # 重构路径 _extract_transfer_flights 有值照落不变）
                 **({"crossDayDesc": cross} if cross else {}),
@@ -2029,7 +1982,6 @@ class TongchengCrawler(BaseCrawler):
                 **({"discount": discount} if discount else {}),
                 # 机型：主源 amn（真机型名「空客A321-200」100% 在场，
                 # afn 三成行产出「326/73M/73L」裸码值），afn/旧键
-                # equipmentName 兜底。清洗：旧键「机型」前缀（机型73M 曾
                 # 直入推送决策行）与 _变体后缀（空客A320_186）
                 "plane": (re.sub(r"_\d+$", "",
                           (f.get("amn") or f.get("afn")
@@ -2041,8 +1993,6 @@ class TongchengCrawler(BaseCrawler):
                 **({"baggage": "免费托运"} if bag_ok else {}),
                 **({"stopCitys": stop_city} if stop_city else {}),
                 **({"stopTime": stop_time} if stop_time else {}),
-                # prate/meal 无值不落键（r241 同族残留收口，r311 观测
-                # prate 直飞 100% 空串平铺实锤；sts 无 tt=1/tt=4 的行
                 # 键缺席，消费端 .get falsy 门下缺席≡空串等价）
                 **({"prate": prate} if prate else {}),
                 **({"meal": meal} if meal else {}),
@@ -2072,7 +2022,6 @@ class TongchengCrawler(BaseCrawler):
                 # 同名落键即 webui 白名单/CSV/搜索 hay 自动继承
                 # 零协议改动（本键渠道最全源，收编前 DB 全零）
                 "airlineCode": iata2(f.get("ac")),
-                # labels/planeSize/shareCarrier 无值不落键（r241 残留
                 # 族收口：机型体量 amt 主源 ~66% 下发的空串面随族退役）
                 **({"labels": labels} if labels else {}),
                 # 机型体量（上方 plane_size：amt 结构化主源+afn 括号兜底
@@ -2103,14 +2052,11 @@ class TongchengCrawler(BaseCrawler):
             if k not in dedup or row["price"] < dedup[k]["price"]:
                 dedup[k] = row
         # 改期比价日历（第八批调研 dump 实证）：data.pc[]=
-        # 出发日 ±7 天每日最低价 15 点（{"dd":"2026-09-28","lp":886}，
         # book1 顶层恒在、connection 响应无此键），与 qunar
         # trendPrice.goFTrend 跨渠道同语义——落同名键 trendGo 同协议
         # [["MM-DD",价],…] 挂当轮最低价行，消费端（webui 改期窗口/
         # 趋势）零改动双渠道受益；逐点校验同 qunar _parse_trend_go
         # （dd 正则 + 价域 100-50000，坏点弃）
-        # 高档舱日历价 hlp（r254 翻案采入）：与 lp 同槽兄弟键，语义经
-        # 同报文 lowPrice.inHighCabin 三点全等实锤（同值/同航班/同折扣
         # 词面锚「5.2折公务舱」，两代 dump 30/30 点位恒在）——「改期
         # 那天公务舱最低多少」无既有出口（行级 bizPrice 只承载查询日、
         # trendGo 只承载经济舱）。落 trendBiz 同协议同门；伴生镜像串
@@ -2142,7 +2088,6 @@ class TongchengCrawler(BaseCrawler):
                 # 改期日历节假日标注（与 trendGo 同 pc[] 点位零额外
                 # 请求；isHoliday=true 才下发）：词面=holidayName·tag
                 # 〔班/休〕、无 tag 裸名、holidayName 空而 tag 在场
-                # （调休班日/休息日，多代 dump 复现形态）→ 裸 tag——
                 # 「哪天便宜为什么便宜」的解释变量，webui 改期窗口
                 # 柱图 title 消费
                 hn = str(p.get("holidayName") or "").strip()
@@ -2175,7 +2120,6 @@ class TongchengCrawler(BaseCrawler):
     # connection 政策级服务标签白名单（lps[].fwbqs[].td）：真值词面
     # 「第N程：免费上网」=中转机上 WiFi 服务承诺，与 sts tt=3 白名单
     # 同族同源。渠道对段序词面有静默摆动（「第2程」代际后改「第1程」，
-    # 两代际稳定同值）——精确匹配曾让出口空转多轮，正则收口防段序回
     # 摆；中转两段结构界外（第3程等）仍不并（宁缺勿错）
     _RE_FWBQS = re.compile(r"^第[12]程：免费上网$")
 
@@ -2256,7 +2200,6 @@ class TongchengCrawler(BaseCrawler):
         data = obj.get("data")
         if not isinstance(data, dict):
             return []
-        # 观察哨（data.riskTag，r312 渠道调研 9 dump 恒 false；r324
         # 复证 book1 直飞顶层同键在场恒 false——哨位并档覆盖 conn 与
         # book1 两个报文顶层）：键名含购买风险语义嫌疑，与 agePolicy/
         # riskPolicy/ticketRisk 同族出口位现成——翻非 false 即复核
@@ -2300,7 +2243,6 @@ class TongchengCrawler(BaseCrawler):
             bag_ok = False   # 免费托运随最低价政策配对（同 book1 直飞口径）
             chaofei = False   # 超惠飞随最低价政策配对（同 book1 直飞口径）
             biz_price = None   # 高档舱参考价（同 book1 直飞三守卫）
-            # 观察哨（r323 渠道调研）：lps[].ms[] 次卡价载体（mc=
             # timesCardPrivilege/timesCardProduct，服务端 10-07~10-16
             # 窗内新增、35/35 政策恒在）——mv 恒 "0" 零信息不采；翻
             # 非 "0" 即次卡/权益价形态事件，按会员价标记族同批立项
@@ -2332,11 +2274,8 @@ class TongchengCrawler(BaseCrawler):
                     left_tickets = None
                     few_ticket = None
                     chaofei = False
-                    # Soldier P1-2：fw_txt 只在 fwbqs 为 list 时重赋值，
                     # 新低政策缺键即残留上一政策的服务承诺词面（本轮
-                    # chaofei 复位曾被他击穿）——无条件复位
                     fw_txt = ""
-                    # r256 勘误（r255 挂账①镜像位）：新低政策缺舱位
                     # 词面时 cabin_name 残留上一政策词——同 book1 直飞
                     # 侧整组复位律，缺词面如实缺省
                     cabin_name = ""
@@ -2481,7 +2420,6 @@ class TongchengCrawler(BaseCrawler):
             _l2d = str(segs[1].get("dt") or "")[11:16]
             # 中转行恒带转移标识：sc 有值=城市名，缺席=「中转」占位词
             # （qunar PC 先例防下游误分直飞）；crossDayDesc 无值不落键
-            # （直飞路径同族收口，Soldier P2-2 中转重构路径漏随）
             _tc = str(fp.get("sc") or "").strip()
             out.append({
                 "price": price,

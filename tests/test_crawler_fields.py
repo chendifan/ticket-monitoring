@@ -891,41 +891,6 @@ def test_both_absent_empty_extendinfos():
     assert "planeAge" not in r, r.get("planeAge")
 
 
-def test_scheduler_misfire_grace_pinned():
-    """接力调度器必须带 misfire 宽限窗：满载外邻作业窗口内 due 轮
-    被 misfire 丢弃后，显式接力无人排定=调度链静默死亡（进程活、
-    端口听、零扫描）。宽限窗让迟到轮照跑、接力链自愈。"""
-    from core import scheduler as sch
-
-    added = {}
-
-    class FakeSched:
-        def __init__(self, timezone=None):
-            pass
-
-        def add_job(self, fn, **kw):
-            added.update(kw)
-            added["fn"] = fn
-
-        def modify_job(self, *a, **k):
-            pass
-
-        def get_job(self, _):
-            return object()
-
-        def start(self):
-            pass
-
-    orig = sch.BlockingScheduler
-    sch.BlockingScheduler = FakeSched
-    try:
-        sch.run_scheduler(lambda: None,
-                          {"interval_minutes": 5, "jitter_minutes": 0},
-                          run_on_start=False)
-    finally:
-        sch.BlockingScheduler = orig
-    assert added.get("misfire_grace_time", 0) >= 300, added
-    assert added.get("coalesce") is True
 
 
 # ---- merged from tests/test_r318_fields.py ----

@@ -147,10 +147,8 @@ def run_wizard(config_path="config.yaml") -> bool:
 
     interval = _ask_int("轮询间隔（分钟，建议 ≥5）", 30, 5)
 
-    print("\n--- 钉钉推送（可跳过；跳过则只在窗口看日志）---")
-    webhook = _ask("机器人 Webhook（https://oapi.dingtalk.com/robot/send?...）", "")
-    secret = _ask("加签密钥 SEC...（安全设置未选加签则回车）", "") if webhook else ""
-    at_mobile = _ask("达标时 @ 的手机号", "") if webhook else ""
+    print("\n--- Bark 推送（可跳过；跳过则达标时只有浏览器通知）---")
+    bark_key = _ask("Bark device_key（在 Bark App 里复制）", "")
 
     # 备份旧配置
     if os.path.exists(config_path):
@@ -190,21 +188,13 @@ users:
 {platforms_yaml}
   notifier:
     digest: true               # 每轮推送运行状态；达标时警报式推送
-    report_hour: 9             # 每日该时刻推送图文价格走势（删掉此行=关闭；
-                               # 需 digest: true 同时成立）
-    image_host:
-      provider: freeimage      # 走势图图床（免注册；sm.ms 需填 token）
+    report_hour: 9             # 每日文本日报的时刻（删掉此行=关闭；需 digest: true）
     push_drop_min: 30
     push_rise_min: 50
-    dingtalk:
-      enabled: {'true' if webhook else 'false'}
-      webhook: "{webhook}"
-      secret: "{secret}"
-      at_mobile: "{at_mobile}"  # 达标强提醒 @ 的手机号
-    serverchan:
-      enabled: false
-      send_key: ""
-      channel: ""
+    bark:
+      enabled: {'true' if bark_key else 'false'}
+      key: "{bark_key}"
+      # server: https://api.day.app   # 自托管 Bark 填自己的地址
 
 schedule:
   interval_minutes: {interval}
@@ -216,7 +206,7 @@ crawler:
   timeout_seconds: 45
   delay_min: 5
   delay_max: 15
-  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+  user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
   mobile_user_agent: ""
   debug: true
   debug_dir: debug

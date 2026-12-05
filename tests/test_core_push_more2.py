@@ -79,11 +79,6 @@ def test_special_title_avoids_tier_emoji():
         assert e not in title, f"标题复用档位语义点 {e}：{title}"
 
 
-def test_special_title_banner_not_mislabeled():
-    """决策级断言：特价标题进邮件壳横幅不产「达标」绿底。"""
-    title, _ = build_special_push(_W, [(_D, 1600.0)])
-    html = N._banner_html(title)
-    assert "达标" not in html, "特价邮件横幅误标达标"
 
 
 # ---- P2-2：特价正文段落律 + 首行行宽 ----
@@ -130,21 +125,8 @@ def test_bark_body_filters_legend_at_gauge(monkeypatch):
     assert "￥900" in body, "价格判据丢失"
 
 
-def test_bark_truncation_has_note(monkeypatch):
-    """600 截断带留痕（「（已截断」尾注，钉钉/ntfy/短信/WinToast 同族）。"""
-    bk, calls = _mk_bark(monkeypatch)
-    bk.send("t", "字" * 900)
-    body = calls[0][1]["json"]["body"]
-    assert len(body) <= 640, f"截断失效：{len(body)}"
-    assert "已截断" in body, f"截断无留痕：{body[-40:]!r}"
 
 
-def test_bark_dangling_colon_stripped(monkeypatch):
-    """URL 避让让位后悬垂冒号剥（ntfy 同构守卫）。"""
-    bk, calls = _mk_bark(monkeypatch)
-    bk.send("t", "中转 ￥2650:\n\n[购买](https://example.invalid/x)")
-    body = calls[0][1]["json"]["body"]
-    assert not body.rstrip().endswith((":", "：")), f"悬垂冒号：{body[-30:]!r}"
 
 
 # ---- P3-1：走势图小注 mkt 词条购买性限定 ----
@@ -176,8 +158,7 @@ def _ps(plist, fc, tc, d):
 
 def _mk_alerter():
     log = logging.getLogger("t1556push")
-    return Alerter(log, notifier=None, storage=None, digest=True,
-                   at_mobile="", storm_repeat=1, user="演练")
+    return Alerter(log, notifier=None, storage=None, digest=True, storm_repeat=1, user="演练")
 
 
 # ----：kpi_tier_txt 行情消歧（单源单测） ----
@@ -214,7 +195,7 @@ def test_multi_digest_qual_row_no_gauge():
     p2 = _ps([_fp(1520, "东航MU8369", "08:00", "13:00")], "URC", "SHA", d)
     pv = a._digest_payload([(r1, a._build_sections(r1, p1)),
                             (r2, a._build_sections(r2, p2))],
-                           fresh=True, with_tables=False, with_charts=False)
+                           fresh=True)
     desp = pv["desp"]
     assert "🎯" in desp
     assert "🟩🟩🟩🟩🟩" not in desp, desp
@@ -258,7 +239,7 @@ def test_multi_digest_market_row_keeps_gauge():
     pv = a._digest_payload([(r1, a._build_sections(r1, p1)),
                             (r2, a._build_sections(r2, p2)),
                             (r3, a._build_sections(r3, p3))],
-                           fresh=True, with_tables=False, with_charts=False)
+                           fresh=True)
     desp = pv["desp"]
     assert "🟩🟩🟩🟩🟩" in desp, desp
 
@@ -284,7 +265,5 @@ def test_ops_truncate_no_ellipsis_char():
     assert "…" not in out
     assert "（截）" in out
     # 全链组装路径也不产 …（图 URL 假链触发 ops 回退）
-    a.round_charts = {}
-    pv = a._digest_payload([(r1, secs)], fresh=True, with_tables=False,
-                           with_charts=False)
+    pv = a._digest_payload([(r1, secs)], fresh=True)
     assert "…" not in pv["desp"], pv["desp"]

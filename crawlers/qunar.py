@@ -179,7 +179,6 @@ def _pos_num_s(v):
         return False
 
 
-# ── 渠道内限速档位的参数层读点（r1063 T31）───────────────────────────
 # 放在**类之前**：这些是模块级函数，不能被塞进类体中间（那会把类切断——
 # 上一次就是这么把 `QunarCrawler` 拆成两半的，靠门禁报 `AttributeError` 才发现）。
 _DEFAULT_MIN_GAP_S = 8.0
@@ -227,15 +226,12 @@ class QunarCrawler(BaseCrawler):
         "&goDate={date}&from=touch_index_search"
         "&child=0&baby=0&cabinType=0"
     )
-    # 往返 H5（r815j）：去程每张卡直接给「往返总价 ¥N 起」（产品自算
     # 组合总价）；返程卡的价格文案是「补 ¥N」增量，不是总价，不收。
     RT_URL_TPL = (
         "https://touch.qunar.com/ncs/page/flightDoubleList"
         "?depCity={from_name}&arrCity={to_name}"
         "&goDate={date}&backDate={ret_date}&from=touch_index_search"
     )
-    # PC 版单程列表（2026-10-10 起已停服，仅保留显式复活探测）：
-    # H5 接口 touchInnerList 曾风控升级，PC 页 + wbdflightlist 曾为主
     # 路径；停服后由 _fetch_one 的 PC_PROBE_ON_MISS 开关控制，默认不走。
     PC_URL_TPL = (
         "https://flight.qunar.com/site/oneway_list.htm?"
@@ -251,7 +247,6 @@ class QunarCrawler(BaseCrawler):
     # 自适应降暴露：首采样较上轮跌超 5%（幻影信号特征，正常轮间波动
     # <3%）才值得花额外请求加采复核，平时单采样即收工
     PC_DROP_RATIO = 0.95
-    # 2026-10-10 PC 站停服：H5 未命中时默认不再等 PC 复活
     # （3 采样×等待≈72s/日期）；保留代码供人工显式置 True 做一次性复核。
     PC_PROBE_ON_MISS = False
 
@@ -262,7 +257,6 @@ class QunarCrawler(BaseCrawler):
         # (from_city, to_city, date) -> {"min": 阈值}，main.py 按查询注入；
         # 幻影低价恰好落在达标线附近时单采样不可信（见 _fetch_pc）
         self.threshold_hints = {}
-        # (fc|tc|date) -> 国际列表 1999/8 连续未放行次数（r385 A/B：
         # 单次=间歇放行，连续≥2 才疑会话失效）
         self._qn1999_streak = {}
         # (fc|tc|date) -> 是否已在本轮做过短退避重试（只重试一次）
@@ -276,16 +270,13 @@ class QunarCrawler(BaseCrawler):
         self._intl_quiet_reason = ""
         # 每条国际航线"上次真正轮到"的时间（路由键 -> ts）。
         # 让位窗口只挡"刚查过的"，不挡"一直没轮到的"——否则每轮都从配置里
-        # 第一条国际航线开始，后面的永远饿死（2026-11-04 实测 qunar 23%）。
         self._intl_route_seen = self._load_intl_rotation()
         # 上一个"已用过绕过"的让位窗口标记（存窗口结束时刻）。
         # 每个让位窗口最多绕过一次：既不饿死后面的航线，也不会一次放全
-        # 4 条国际线同时撞 1999（2026-11-04）。
         self._intl_bypass_at = 0.0
 
     # ---------- 国际航线轮转的持久化 ----------
     #
-    # 为什么必须落盘（2026-11-04）：`_intl_route_seen` 放内存里，**每次进程
     # 重启就清空**，于是轮转从头开始——而配置里第一条永远是 SHA→NRT，
     # 结果"NRT 每次都能吃到重启后的第一次配额"。当天我重启了 6 次，
     # 等于把轮转永久钉在第一条上。
@@ -350,7 +341,6 @@ class QunarCrawler(BaseCrawler):
         "DYG": "张家界",
     })
 
-    # 全国城市超集（r320 全量城市化）：官方字典投影补齐。旧键值保留
     # （DIG=香格里拉/SWA=汕头 旅游名语义不漂移，存量推送词面不变）
     for _c, _n in _CODE_NAME.items():
         if _c not in CITY_NAME:
@@ -364,8 +354,6 @@ class QunarCrawler(BaseCrawler):
     # token 有效期（保守取 20h，实际约 24h）
     TOKEN_TTL_S = 20 * 3600
 
-    # 2026-10-10 起 PC /site/ 只留停服通知与 App 下载入口，统一登录页
-    # 仍提供手机号验证码/扫码（2026-10-22 实测），Cookie 落 .qunar.com
     # 主域，与 H5 列表/明细取数共用。
     LOGIN_URL = "https://user.qunar.com/passport/login.jsp"
     # H5 机票首页：停服后的用户入口（自动取数仍走 URL_TPL 列表页）。
@@ -374,11 +362,9 @@ class QunarCrawler(BaseCrawler):
     warmup_url = H5_HOME
     # 预热成效判据：这几个风控 cookie 落下来才算"真的被当成正常会话"
     RISK_COOKIES = ("QN1", "QunarGlobal", "QN205", "QN277")
-    # QN1 匿名首页就下发（2026-11-02 无 Cookie 实测），不能当登录凭证；
     # _q 是 qmark SDK 读取的 uname（登录后才有），用作采集态回写判据。
     AUTH_COOKIES = ("_q",)
 
-    # 网页版停服记忆（r1063 T67）：命中一次就记住，窗口期内不再白跑一秒
     SERVICE_CLOSED_FILE = "service_closed.json"
     SERVICE_PROBE_S = 6 * 3600
 
@@ -418,25 +404,21 @@ class QunarCrawler(BaseCrawler):
     # 冷却期类级共享（多查询间生效），拿到数据即重置
     _MIN_GAP_S = 8                 # 相邻查询礼貌间隔（登录态实测零限流，20→12→8；失败有阶梯退避兜底）
     _BACKOFF_S = (90, 180, 300)    # 疑似限流的阶梯退避
-    # 门拒冷却（r1072）：1999/限流窗口实测约 5 分钟/次；90s 的软空退避
     # 太短，会在同轮/下一轮反复撞门。门拒走独立冷却并直接让位。
     GATE_COOLDOWN_S = 300
-    # 退避窗口（r949/r952）：固定 20 分钟起步，连续预算用尽 1x→2x→3x
     # 封顶 60 分钟；出明细立即归零。
     WAIT_BACKOFF_S = 1200
     WAIT_BACKOFF_MAX_S = 3600
     # 单轮"错峰等待"累计预算（秒）。实测 12:00 后累计 **2891s = 48.6 分钟**，
-    # 全是纯空等，却把整条采集线卡住（app_qunar 一整轮没轮到）。
+    # 全是纯空等，却把整条采集线卡住（整轮没轮到别的渠道）。
     # 取 300s：够走完一次 90/180 的阶梯，又不至于把一轮拖没。
     ROUND_WAIT_BUDGET_S = 300
     # 类级累计：本轮已空等多少秒 + 本窗口起点。`fetch()` 每条航线调一次，
     # 预算得跨调用累计，否则"每条约 90s"永远撞不到上限（实测累计 48.6 分钟）。
     _WAIT_BUDGET = {"used_s": 0.0, "since": 0.0}
-    # 退避窗口（r1063 T59）：预算用尽后**开启/拉长**，窗口内不再空等。
     # 之前这三样（含下面两个类属性）都没定义，走到那条分支就 AttributeError。
-    _WAIT_BACKOFF_UNTIL = 0.0        # 国际线（r956 起）
+    _WAIT_BACKOFF_UNTIL = 0.0
     _WAIT_BACKOFF_STREAK = 0
-    # 国内线单独一套（r1063 T66）：不加它，国内每轮都要把等待预算烧满
     _WAIT_BACKOFF_UNTIL_DOM = 0.0
     _WAIT_BACKOFF_STREAK_DOM = 0
 
@@ -448,7 +430,6 @@ class QunarCrawler(BaseCrawler):
         if not st.get("since") or (now - float(st["since"])) > window_s:
             st["used_s"] = 0.0
             st["since"] = now
-    # r385：国际列表 1999 单次间歇放行的同轮短退避（A/B 实测 1.5 分钟
     # 内自愈；取 45s 兼顾"够它放行"与"不拖死整轮"）
     INTL_1999_RETRY_S = 45
     # 国际列表让位：成功一条后 20 分钟内不再查其它国际线；软空/连续
@@ -612,12 +593,10 @@ class QunarCrawler(BaseCrawler):
         # **本轮等待预算的计时起点**：`fetch()` 是"每条航线一次"，而等待预算
         # 要按"一整轮"算，所以用类级累计 + 时间窗（窗口 = 一轮的量级）。
         self._reset_wait_budget_if_stale()
-        # 网页版停服记忆（r1063 T67）：窗口期内零请求直接让位——一次查询
         # 百秒级，明知停服还去跑是纯浪费；到期自动重探一次（万一恢复）。
         if self.service_closed_skip(dates):
             return []
         if _is_intl and self._intl_quiet_until > _t.time():
-            # **配额让位要轮转，不能永远饿死后面的航线**（2026-11-04）。
             #
             # 原行为：让位窗口内**所有**国际航线一律跳过。而采集每轮都从
             # 同一条开始（配置里第一条是 SHA→NRT），于是：
@@ -657,12 +636,10 @@ class QunarCrawler(BaseCrawler):
                     # 记 ``paced`` 而不是 ``soft_reject``：让位是**我方主动不发
                     # 请求**（守国际列表配额），不是"被地方拒绝"。记成 soft_reject
                     # 会把主动让步算成渠道失败——qunar 账面成功率只剩 50%，
-                    # 看着像被风控，实际是在守配额（2026-11-04 复盘）。
                     "QUERY", "paced",
                     detail="国际查询让位：%s"
                            % (self._intl_quiet_reason or "渠道限流保护"))
                 return []
-        # 往返（r815j）：国内 touch 往返页去程卡直接给产品「往返总价」，
         # 只采这个价（返程卡的「补 ¥N」是增量，不当总价）。国际往返
         # 仍走 interlist 单程面，未验证组合总价，显式拒绝。
         if ret_date:
@@ -676,13 +653,11 @@ class QunarCrawler(BaseCrawler):
                 return []
             return self._fetch_rt(from_city, to_city, dates, ret_date)
         for attempt in range(len(self._BACKOFF_S) + 1):
-            # r1063 T66：国际/国内各看各的窗口（以前国内没有窗口 → 每轮烧满预算）
             _bo_until = (QunarCrawler._WAIT_BACKOFF_UNTIL if _is_intl
                          else QunarCrawler._WAIT_BACKOFF_UNTIL_DOM)
             _bo_left = _bo_until - _t.time()
             if _bo_left > 0:
                 # 国际线在限流退避窗口内：主动让位（paced），零等待、不算失败。
-                # 国内列表另有配额，不受国际窗口影响（r956）。
                 self.logger.info(
                     "[qunar] 仍在限流退避窗口内（还剩 %.0fs），本轮不再空等",
                     _bo_left)
@@ -696,10 +671,8 @@ class QunarCrawler(BaseCrawler):
             wait = max(QunarCrawler._cooldown_until - _t.time(),
                        _min_gap_s(self.name) - (_t.time() - QunarCrawler._last_done_ts))
             if wait > 0:
-                # **单轮等待预算**（2026-11-04）：实测 12:00 之后 qunar 的
                 # "错峰等待"累计 **2891 秒 = 48.6 分钟**，全部是纯空等——
-                # 而它占着采集线程，后面的 app_qunar/app_zhixing/同程/途牛
-                # 全被推迟（实测 app_qunar 一整轮都没轮到）。
+                # 它占着采集线程，同轮别的渠道全被推迟。
                 #
                 # 退避本身没错（守配额），但**不能无限等**：一轮里累计超过
                 # 预算就放弃本轮，把时间让给别的渠道——它们不冲突，不需要
@@ -733,7 +706,7 @@ class QunarCrawler(BaseCrawler):
                 self.logger.info("[qunar] 错峰等待 %ds", int(wait))
                 _t.sleep(wait)
                 QunarCrawler._WAIT_BUDGET["used_s"] += wait
-                self.note_wait(wait)   # 同步进「本渠道在等」（r1063 T30）
+                self.note_wait(wait)
             # 到这里才真的会发起查询：记“这条线查过”。上面的退避窗口
             # （_WAIT_BACKOFF_UNTIL）与预算让位都已 return []，路过不记。
             if _is_intl:
@@ -763,10 +736,8 @@ class QunarCrawler(BaseCrawler):
                 # 登录（渠道侧「低价日历仍出价」在案），纯日历行出数不
                 # 证会话有效——旧「任何出数即复位」被日历价反复清洗
                 # 失效证据，UI 卡片在明细会话已死时仍显示「已有登录态」
-                # （r338 用户实报）
                 # 元素是 FlightPrice dataclass 非 dict（.get 形态对
                 # dataclass AttributeError——qunar 出数轮整渠道炸，
-                # r290 钉在 CI 抓获的形态）：按属性取
                 _has_detail = any(
                     getattr(r, "flight_no", "") or getattr(r, "depart_time", "")
                     for r in res)
@@ -776,7 +747,6 @@ class QunarCrawler(BaseCrawler):
                     self._intl_quiet_until = _t.time() + self.INTL_QUIET_S
                     self._intl_quiet_reason = "上一条国际明细已成功"
                 if _has_detail and QunarCrawler._WAIT_BACKOFF_STREAK:
-                    # 出明细=平台真放行：清计数并关窗，别让一次误判惩罚一整天。
                     QunarCrawler._WAIT_BACKOFF_STREAK = 0
                     QunarCrawler._WAIT_BACKOFF_UNTIL = 0.0
                 return res
@@ -822,7 +792,6 @@ class QunarCrawler(BaseCrawler):
                         "[qunar] 登录态探测不可达——旧失效证据待验证，"
                         "本轮不催重登")
                 else:
-                    # 确定性拒绝不走全档退避（r339c 观测：退避链
                     # 570s+4 轮抓取≈17min 必触 900s 路由栅栏）。
                     self.logger.warning(
                         "[qunar] 会话失效证据在案（认证 Cookie 不在场/"
@@ -830,11 +799,9 @@ class QunarCrawler(BaseCrawler):
                         "（请在配置页「渠道登录」重新登录 qunar）")
                     return []
             back = self._BACKOFF_S[attempt]
-            # 整体门拒（r404）：通道级拒绝不是会话失效，也不值得在同轮
             # 阶梯退避连打（实测四条航线一字不差同文案 → 重试注定同果，
             # 只会白打 3 轮 × 每条日期）。更关键的是别置 login_suspect：
             # 那会让界面显示「会话失效，建议重登」，把用户推去重登一个
-            # 完好的会话——与 r397 要分的"该重登 / 该重试"同一类错误。
             _gate = dict(getattr(self, "last_soft_reject", None) or {})
             if _gate.get("kind") in ("blanket_gate", "token_gate"):
                 # 整体门拒与 1999 限流同属通道级拒绝：置冷却、同轮不再重试，
@@ -958,7 +925,6 @@ class QunarCrawler(BaseCrawler):
         from_name = urllib.parse.quote(self.CITY_NAME.get(fc, from_city))
         to_name = urllib.parse.quote(self.CITY_NAME.get(tc, to_city))
         results: List[FlightPrice] = []
-        # 链路闸门（r1063 T8）：往返这条通路被策略停用时如实返回空，
         # 不启浏览器（启一次就是一次真实风控暴露）。
         if not self.path_gate("往返", "round_trip"):
             return results
@@ -1063,7 +1029,6 @@ class QunarCrawler(BaseCrawler):
         return results
 
     def _fetch_inner(self, from_city: str, to_city: str, dates: List[str]) -> List[FlightPrice]:
-        # 国际分流（r325）：core.intl 自动判定，错峰/退避外壳与国内共用
         if is_intl_route(from_city, to_city):
             return self._fetch_intl(from_city, to_city, dates)
         self._last_failure_status = ""
@@ -1118,29 +1083,23 @@ class QunarCrawler(BaseCrawler):
     def _fetch_one(self, from_city: str, to_city: str, date: str) -> Optional[tuple]:
         """单日期抓取：H5 浏览器优先（2026-10 起 PC 断供）；
         PC 复活探测默认关闭，最后 httpx token 直连；真截断/风控整单拒落价。"""
-        # 2026-10-10 起 PC 列表页 302 回 www.qunar.com 促销聚合，
         # wbdflightlist 断供；H5 列表页（m.flight）仍出全量明细。
         # H5 先行；匿名/失效会话 H5 空结果时不再把每日期 ~72s 耗在
         # PC 死入口上，直接走 token 直连。PC 探测保留为显式开关。
         self._last_challenge = None
-        # 逐日期复位（r398）：`_last_no_result` 原先只在 fetch() 开头清一次，
         # 于是"上一个日期确认无航班"会把本日期任何无名失败都染成 empty。
         # empty 的语义是"站点明确说没票"，被污染后一个真登录墙会被说成
         # 无票——既藏了"该重登"，也让 0 行看起来合理。
         self._last_no_result = False
         self._last_no_evidence = False
-        # 门拒证据同样逐日期/逐路径复位（r400）：不重置会像 r398 的
         # no_result 一样把上一条路径的判定漏到这条头上。
         self.last_soft_reject = {}
-        # 链路闸门（r1063 T8）：H5 浏览器这条通路。被策略停用/冷却时只跳过
         # **这条通路**（不打浏览器、也不记第二条失败证据），下面的 PC 探测
         # 与 httpx token 直连照常接手——否则停一条路等于停一家渠道。
         _h5_ok = self.path_gate("H5", "domestic", date=date)
         got = (self._fetch_via_browser(from_city, to_city, date)
                if _h5_ok else None)
         _sig = getattr(self, "_last_challenge", None)
-        # 账本记的是"这条路径打了哪个地址"（r396）：H5 与 API 用的不是
-        # 同一个 URL，出问题时必须能直接点开/复现，不靠截图猜。
         _h5_url = self.URL_TPL.format(
             from_name=urllib.parse.quote(
                 self.CITY_NAME.get(from_city.upper(), from_city)),
@@ -1152,13 +1111,10 @@ class QunarCrawler(BaseCrawler):
         # 另有 login_suspect（可能来自上一轮/另一域），也不得覆盖成 login，
         # 否则会误触发登录冷却与重登提示。
         _nores = bool(getattr(self, "_last_no_result", False))
-        # 什么都拿回来（r400）：无响应、无正文、无任何证据。这不能算
         # "真无票"，按 error 记，让人去看现场。
         _noev = bool(getattr(self, "_last_no_evidence", False))
         _soft_h5 = dict(getattr(self, "last_soft_reject", None) or {})
-        # 末位兜底也是 error（r403）：走到这里说明既没拿到数据，也没有
         # 无票/门拒/登录/无证据中的任何一种证据。此时"empty"（真无票）
-        # 是凭空断言——r403 的结构化守卫把它钉死：empty 必须由"明确
         # 无票"支撑，不能是层层 else 的最后落点。
         _h5_status = ("ok" if got else (_sig.status if _sig else
                        ("empty" if _nores else
@@ -1190,7 +1146,6 @@ class QunarCrawler(BaseCrawler):
             # token 有效时不能因为 H5 登录页丢掉真实明细。
             self._query_challenge = _sig
         if self.PC_PROBE_ON_MISS:
-            # 链路闸门（r1063 T8）：PC 探测这条通路被停用时直接回退 httpx。
             if self.path_gate("PC", "domestic", date=date):
                 self.logger.info("[qunar] H5 未命中，探测 PC 是否复活")
                 got = self._fetch_via_pc(from_city, to_city, date)
@@ -1205,12 +1160,10 @@ class QunarCrawler(BaseCrawler):
         else:
             self.logger.info("[qunar] H5 未命中，跳过已停服的 PC，回退 httpx")
         self._last_challenge = None
-        # 换路径即换证据（r398）：API 走的是另一条请求，不能继承 H5 刚才
         # 判出的 "no-result"。实测库里有 18 行 `API/login` 却写着
         # 「原站返回无符合条件的航班」——那是 H5 的判定漏到了 API 头上。
         self._last_no_result = False
         self.last_soft_reject = {}
-        # 链路闸门（r1063 T8）：API 直连是最后一条价源；被停用时如实返回
         # 空（本次查询这条日期拿不到价），不伪造行、不记失败。
         if not self.path_gate("API", "domestic", date=date):
             return None
@@ -1218,7 +1171,6 @@ class QunarCrawler(BaseCrawler):
         _sig = getattr(self, "_last_challenge", None)
         _nores = bool(getattr(self, "_last_no_result", False))
         _soft = dict(getattr(self, "last_soft_reject", None) or {})
-        # 同 H5：末位兜底记 error，不凭空断言无票（r403）。
         _api_status = ("ok" if got else (_sig.status if _sig else
                         ("empty" if _nores else
                          ("soft_reject" if _soft else
@@ -1261,7 +1213,6 @@ class QunarCrawler(BaseCrawler):
                     snap["texts"].append(t)
                     # 软拒绝空壳（code:-1 + flights:[]，~125B vs 正常 183KB）：
                     # 接口级拒绝，等待与加采均无意义，立即短路回退 H5。
-                    # PC 复活哨（r323 定性）：本路径曾整代停摆（10-08
                     # 起软拒连续 8 天，每次抓取仍先试本路径=复活探测
                     # 天然在跑，停软拒即自然回勤零需改码）——停摆期
                     # PC-only 键族（avgDelay/transferService/labelNote/
@@ -1403,7 +1354,6 @@ class QunarCrawler(BaseCrawler):
             if not (dep_t and arr_t):
                 continue
             # 中转行缺到达日：跨天/到达约束全链路无从判定（当日达回退
-            # 会把跨天班误判当日达，到达约束形同虚设）——与 H5 同门槛
             # 整行丢弃（宁缺勿错）
             arr_d = ((b2.get("arrDate") if b2 else b1.get("arrDate"))
                      or "").strip()
@@ -1419,7 +1369,6 @@ class QunarCrawler(BaseCrawler):
             air = (b1.get("shortName") or b1.get("name") or "").strip()
             # 中转停留（决策关键：停多久）权威=两段起降差带日期钉：
             # 真停 ≥24h 时 (d2−a1)%1440 钟面差落 [0,1440) 不触发回绕
-            # 修正（SC4926 停 24:05 曾落 0:05 → LAY_MIN 保守误剔隔夜
             # 中转，ctrip 同指纹 1445 互证）——二段起飞日取分段级
             # binfo2.date 结构化真值（23/23 在场）钉天数百位；钉不住
             # 退 %1440 旧形态（<24h 两法数学等价），span≥2 天且差值
@@ -1448,7 +1397,6 @@ class QunarCrawler(BaseCrawler):
                             stop_m = None
             from core.flightnorm import dur_min as _dm, fmt_dur as _fd
             # 全程时长：中转=两段飞行+停留重建（停留>两段飞行和时，旧
-            # 一级公式 t_m−f1−f2 曾把真停 9h 算成 3h05、停留词面落
             # totalDuration，衔接筛选/layoverT 展示全链受染）；任一
             # 组件缺失留空，normalize 按起止时刻重算兜底。直飞=transTime
             # 恒 int 0 不可用，flightTime 词面转换
@@ -1460,13 +1408,11 @@ class QunarCrawler(BaseCrawler):
             else:
                 ft = (b1.get("flightTime") or "").strip()
                 # 直飞/经停词面归一走 dur_min→fmt_dur 单源：'5h' 整小时
-                # 形旧 re.sub 不命中、英文词面透传入库（r244 窗内 340
                 # item）；不可解析词面 _fd(_dm)='' 走无值不落（旧 re.sub
                 # 对垃圾词面原样透传落库）
                 dur = _fd(_dm(ft)) if ft else ""
             lay = stop_m if stop_m else ""
             # 二段起飞时刻（binfo2.depTime 49/49 真独立≠dep_t=
-            # 整体起飞，非 H5 曾见的复制态）：H5 lay2dep 源
             # transInfo.secondDepInfo.time，PC 无 transInfo、真值在
             # binfo2.depTime 取法即得——PC 独占主路径期明细「二段 X
             # 起飞」展示位全渠道归零；H5 防复制态假值守卫同律
@@ -1525,7 +1471,6 @@ class QunarCrawler(BaseCrawler):
             # data.min_flight.all.price（全航班最低价，SC8714/MU5578
             # 行），非行级差值。复活轮如再见到非零值，先核响应级
             # 同名键是否串层。
-            # 观察哨（顶域恒值，r313 渠道调研三 dump 复验）：isInter
             # 恒 false——翻 true 即「国际线」语义事件，届时先核查询
             # 参数是否串域再议行级立项
             # H1：PC 侧码值预案搭车（键名 depAirportCode/
@@ -1556,25 +1501,20 @@ class QunarCrawler(BaseCrawler):
             # fewTicket 出口承载。翻身条件：nextPriceLabels 出现
             # fewTicketStr 未携带的新词面时，按 fewTicket/labels 出口
             # 复评（词面域层 grep，勿按键名孤儿判）
-            # 观察哨（PC binfo.tof，r308 渠道调研 3 dump 值域 {70:206,
             # 0:4} 恒档、历史同）：疑准点率槽位——qunar 是全渠道唯一
             # 无 prate 源渠道，tof 值域分化（非 {70,0}）即准点率域
             # 首查项（addon「起飞准点率--」词面族 W-Q2 哨的 PC 侧翻身
             # 点）；布尔⇔词面校验位 piaoShao⇔piaoShaoDesc、meal⇔
             # mealDesc 双双全等零增量不采，值域漂移时一并复验。
-            # r312 渠道调研分化面在案（b2 侧）：binfo2.tof 75 行值域
-            # {70:60, 40:6, 0:9}，tof=40 跨 2 dump 复现（10-04 四行
             # MF8266/MU2533 等、10-06 两行二段同 HO1114）；b1 同窗仍恒
             # {70,0}。40 语义未证（准点率 40% 与内部指标两可、无词面
             # 互证、仅二段层）——维持不采；翻身条件=「起飞准点率--」
             # 词面族下发真值，或 tof 与任一可读词面并现，届时按既有
             # avgDelay/prate 出口键回归（读层换真值源调研先行）
             if not few_t:
-                # 二段票少（binfo2.piaoShaoDesc，r256 dump 10-06 两例
                 # CZ6646/MU5464、HU7859/FM9348：b1 缺席而 b2=「票少」
                 # ——「买了第一段、买不到第二段」的直接购买风险，现行
                 # 出口双空读者不可见）。词面=「二段」+渠道原词（紧张
-                # 段位明示防误判首段）；b1 在场时上面已取到原词，整行
                 # 紧张语义不被二段状态覆盖
                 _b2f = str(b2.get("piaoShaoDesc") or "").strip()
                 if _b2f:
@@ -1588,7 +1528,6 @@ class QunarCrawler(BaseCrawler):
             # 行精确同步 23/73+20/66）：实际承运方决定服务/退改/里程累积，
             # 号「FM9224」只给班次、名才给承运方。与 shareCarrier 同门
             # （codeShare + mainCarrier≠airCode 自飞防呆）。
-            # codeShareList 哨位升级（r321）：binfo1.codeShareList 恒
             # [0,0] 占位被打破（13/147 中转行 [0/1,0/1]，与 codeShare=1
             # 精确同现、元素数==段数=按段型）——但共享明细词面未随槽
             # 下发（10/13 行 mainCarrier 空），仅剩无词面「哪段共享」
@@ -1597,7 +1536,6 @@ class QunarCrawler(BaseCrawler):
             share_air = (str(b1.get("mainCarrierShortName") or "").strip()
                          if (b1.get("codeShare") and _mc
                              and _mc != _ac) else "")
-            # 观察哨（r323 渠道调研）：flights[].shareFlights 恒 []（534
             # /534 全量）——翻非空=共享明细列表下发事件，与上行
             # codeShareList 哨同域联动（届时按 shareCarrier 出口评估）
             # 航程公里（binfo.distance「3649」串，73/73+66/66 全场）：
@@ -1685,7 +1623,6 @@ class QunarCrawler(BaseCrawler):
                     or _tgd <= _d_dep):
                 _tgd = ""
             # 经停停留时长（raw 实证 "1小时5分"/"45分"）无值不落键：
-            # 与 H5 段 `if stop_time:` 门同族——PC 段曾无条件落键，
             # 直飞行无经停概念恒空串，PC 复活首日 397 行空串平铺
             # （H5 轮直飞行零空串双证门在位）
             _stt = str(b1.get("stopTime") or "").strip()
@@ -1698,7 +1635,6 @@ class QunarCrawler(BaseCrawler):
                 "depDate": (b1.get("date") or b1.get("depDate") or date).strip(),
                 "arrDate": ((b2.get("arrDate") if b2 else b1.get("arrDate"))
                             or "").strip(),
-                # 「属性不适用即落空串」残留族无值不落键（r241 观测
                 # 立案 8 键收口，H5 兜底路径同轮对齐；中转/有值照落）
                 **({"transCity": tc} if tc else {}),
                 # 跨天词双位补源（dbobs W2，H5 健康 dump 70 行中 3 行
@@ -1708,7 +1644,6 @@ class QunarCrawler(BaseCrawler):
                    if (_cdd := (str(f.get("crossDayDesc") or "").strip()
                                 or str(b1.get("crossDayDesc") or "").strip()))
                    else {}),
-                # 全程时长（str 槽位无值不落，恒空键卫生律——r237 观测
                 # 中转 8 条空串平铺收口，下同族四键）
                 **({"totalDuration": dur} if dur else {}),
                 # cabin 撤伪（H5 cabinDegree 同案）：binfo1.cabin 跨源
@@ -1720,7 +1655,6 @@ class QunarCrawler(BaseCrawler):
                    if (f.get("discountStr") or "").strip() else {}),
                 # 舱位码（S-Q2 预登记转正，PC 复活轮双 dump 复证直飞行
                 # 62/62+36/36 在场）：仅直飞行收——中转段级 binfo1.cabin
-                # 与 cabinDegree 逐行全等=r222 撤伪案（段级折扣桶冒充
                 # 行级舱位，'R1' 数字漂移在场）维持不落；无值不落键。
                 # 值域=标准订座单字符（B/E/H/J/K/L/M/P/T/W/Y 含 J 公务）
                 # + 春秋自有子舱码 R2/R3/R4 三字符形态（双渠道同指纹
@@ -1731,27 +1665,22 @@ class QunarCrawler(BaseCrawler):
                                    ).strip()) else {}),
                 **({"layover": lay} if lay != "" else {}),
                 # 与 H5 出口同位同序（空串不落值口径同邻键）：直飞行
-                # 曾恒带空串落库（消费端 falsy 门兜住属门欠账），
                 # 条件展开与 ctrip/tongcheng 同键缺席口径对齐
                 **({"lay2dep": lay2dep} if lay2dep else {}),
                 **({"transGoDate": _tgd} if _tgd else {}),
                 # 停留来源标记：times=两段起降差重建（PC transTime 语义
                 # 实为停留，本值为时刻级真值）——flightnorm 对该来源
                 # 跳过 1440 回绕启发判伪（同 transInfo 豁免先例：真值
-                # 恰会落进击杀区，真停 9h+全程 14h55 = 1435 实锤误杀）；
                 # 无标记不落键（缺席与空串在消费端 .get() not in 语义
                 # 下等价）
                 **({"layoverSrc": "times"} if stop_m else {}),
-                # 机型词面源换采（Q-1，r242 渠道调研立案）：PC 主路径
                 # planeType 是机读码（'73P'/'738'/'32Q' 读者读不出，
                 # 新代 DB 422 条目 100% 机读形态），planeFullType 是
                 # 可读形态（'波音737(中)' 139/139 在场；裸机型
                 # '737-800'/'波音737MAX8' 是干净真值照落，与 H5
                 # binfo.name[1] fullmatch 锚定拒裸形不同域）；渠道垃圾
                 # 占位词不落（宁缺勿错；黑名单外的未来值域漂移，键出勤
-                # 哨测不出——归调研轮 plane 值域复检，r242 Soldier
                 # 观察-2 备案）；机读码源随换源退役不回落（读者零增量），无值不落键
-                # （r241 残留族同口径；消费端 flightnorm.cabin_text
                 # .get 门 / alerter 跨渠道补全白名单既有通道零改动）
                 **(({"plane": _pn} if (_pn := _pft.strip())
                     and _pn not in ("机型未定", "其他机型") else {})),
@@ -1766,7 +1695,6 @@ class QunarCrawler(BaseCrawler):
                 # b1 恒空数组）取法「b1 值优先、b2 回退」（与 arrTime/
                 # arrTerminal 同型）；join 后剥两端分隔符伪影（数组空串
                 # 元素 join 出「;庆阳」形态，与 H5 渠道「,庆阳」同型）；
-                # 无值不落键（r241 残留族收口）
                 **(({"stopCitys": _sc} if (_sc := (
                     ";".join(b1.get("stopCitys") or []).strip(";")
                     or ";".join(b2.get("stopCitys") or [])
@@ -1778,10 +1706,8 @@ class QunarCrawler(BaseCrawler):
                 # normalize 转时刻式；无值不落键（门在上文 _stt，
                 # 与 H5 段同族）
                 **({"stopTime": _stt} if _stt else {}),
-                # meal 无值不落键（r311 同族残留收口：H5 路径 r242
                 # 已收，PC 路径漏随；「无餐食」渠道显式词面是有值形态
                 # 照落，空串只代表信息缺席）。
-                # 观察哨（r311 渠道调研）：二段餐食 binfo2.mealDesc
                 # PC 中转行 75/75 在场但与 binfo1 75/75 全等「无餐食」
                 # =段级同值占位嫌疑，零增量不采；出现 binfo2≠binfo1
                 # 的真分化样本即按「二段X」词面采（同「二段票少」律）
@@ -1815,15 +1741,12 @@ class QunarCrawler(BaseCrawler):
                 # H1 PC 预案搭车（str 空串口径同邻键）
                 "depAirportCode": dep_code,
                 "arrAirportCode": arr_code,
-                # 机型体量无值不落键（r241 残留族收口，amt 同族）
                 **({"planeSize": plane_size} if plane_size else {}),
                 # 退改短 JSON/童婴价：无值不落键（数值协议同 H5）
                 # 决策标签（PC priceLabel，72/72 在场 27/72 非空）：
                 # name 即中文决策词，取前 3 防营销词串撑爆展示位；
                 # 传 b1（binfo.transNotice「华夏联程」并入）；
-                # 无值不落键（r241 残留族收口）。观察哨（r338 登记
                 # 新词面 churn）：「秋季旅游节」（3 行/210 PC）与
-                # 「中转联程需知」（1 行）——跨代复现 ≥2 且定性为
                 # 资格/权益（非季节活动营销）再按 labels 同律评估；
                 # 纯活动词维持不采
                 **(({"labels": _lb} if (_lb := QunarCrawler._labels_of(f, b1))
@@ -1857,11 +1780,9 @@ class QunarCrawler(BaseCrawler):
                     out[-1]["avgDelay"] = int(_lt)
                 except ValueError:
                     pass
-            # 观察哨 W-Q2（r268 渠道调研）：H5 flightAdditionInfos 的
             # 「起飞准点率/平均延误/廊桥登机率」三代恒 "--"——qunar
             # 全渠道唯一 prate/avgDelay 中文词面载体，下发真值即按
             # 既有 avgDelay/prate 出口键回归（读层换真值源调研先行）。
-            # 并档（r324 渠道调研 n=72）：同容器第四恒档词「WiFi未知」
             # ——下发「有WiFi/无WiFi/全航程WiFi」类真值（非「未知」
             # 档）即按机上网络便利域立项，meal/labels 渲染位现成
             if child_price is not None:
@@ -1871,7 +1792,6 @@ class QunarCrawler(BaseCrawler):
             # PC-only 键断供备案（观测口径）：transferService 源
             # transitServiceLabel、labelNote 源 priceLabel.note 均为
             # PC 路径专属——PC 路径停摆期间这两键出勤归零属路径断供
-            # 而非渠道撤标，PC 复活即自动恢复，勿据 H5 era 归零误判
             # 回归。PC 主路径当前健康出勤，两键随路径恢复回升属路径
             # 恢复亦非回归；H5 链路 labels 白名单继续在役作再断供兜底
             if transfer_svc:
@@ -1897,8 +1817,6 @@ class QunarCrawler(BaseCrawler):
         return out
 
     _LABEL_MAX = 3   # 决策标签上限
-    # intl reducePriceDesc 白名单门（r329）：「已减¥N」全词正则 +
-    # 「成都两场互通」全词——「已减¥N」≠「可再减¥N」（H5 r322 透明
     # 标记）同族不同词面；「两场互通」=到达场≠票面场的运营信息
     # （值机/接机决策）。变体/营销 churn 一律不采（宁缺勿错）
     _RE_REDUCE_DESC = re.compile(r"^已减¥\d+$")
@@ -1931,13 +1849,11 @@ class QunarCrawler(BaseCrawler):
         # 词误入）——不可自算、影响购买资格/权益；营销 churn（比直飞
         # 省¥N/可再减¥N/当日达低价/精选低价/中转-耗时最短）
         # 维持不采。
-        # 并入「免费上网」（r237 调研：服务承诺型权益，H5 1/478 行
         # 稀疏在场；同词面 PC priceLabel 通道原生在采——H5 兜底路径
         # 漏采即该权益在 H5 主路径期永久缺失，跨渠道词面不对称）
         # 并入「新会员专享」「体验价」（资格价词，全库 14 份完整 dump
         # 定谳：①同槽家族律——priceBottomLabels 已收春秋绿翼会员
         # 专享，跨渠道 ctrip「老客专享」同语义位已收，「新会员专享/
-        # 体验价」=渠道新客会员资格价同族成员；②跨轮独立复现——
         # 「新会员专享」两轮双会话同航班同词面同价恒定，「体验价」
         # 生产代 52~59% 行级出勤；③资格价互证形态（同班双价行/五价
         # 背离）全库零在场=H5 载荷结构性不携带，不构成永久挂哨理由；
@@ -1945,7 +1861,6 @@ class QunarCrawler(BaseCrawler):
         # 失真零承载；PC 侧「体验价」已由 _labels_of 原生在采，H5 不
         # 收即同渠道双路径不对称。全词精确匹配防变体（老会员/黑钻
         # 会员专享、新会员专享价、体验价·限时）与带价 churn 误入。）
-        # 渠道本态备案（r308 渠道调研，勿按缺陷立案）：qunar 新代
         # （2027 春节档 dump）静默撤「体验价/票少」词面——旧代
         # 体验价 43-77/份、票少 3-19/份，新代 dump 双双归零，同批
         # 冻结 dump 过现行解析器回放=源 0→产物 0 全等，DB labels
@@ -1982,11 +1897,8 @@ class QunarCrawler(BaseCrawler):
                 break
         for t in arr or []:
             txt = str((t or {}).get("text") or "").strip()
-            # 「可再减¥N」透明标记（r322）：reduceShowLabel 实锤形态
-            # 数值自洽（2204=2350−146 双通道复现，45/45 镜像行不发此
             # 标签）+新代稀疏 1/442（旧定性 churn 的高频形态已变）+
             # 页面公开承诺词面。价格口径不动（packageCutPrice 数值
-            # 不采，防达标判定价污染；可购性活体验证挂账）。正则臂
             # 精确形态防变体（起字/裸词/非¥计价）与营销族（比直飞省）
             if (txt in _WHITELIST or re.match(r"^可再减¥\d+$", txt)) \
                     and txt not in words:
@@ -2160,7 +2072,6 @@ class QunarCrawler(BaseCrawler):
         flights = self._parse_response_flights(text)
         if not flights:
             # 1999「没有查询到符合条件的航班」在 httpx 这条路上**不可信**
-            # （r398b）：实测同一 token 连打四条已知有票的航线（SHA→BKK
             # 窗历/浏览器价 ¥662、SHA→HAK、HAK→SHA、SHA→NRT），四条的
             # 回应一字不差都是 code=-1 + 该措辞 + data=null。真无票不会
             # 恰好四条全无、且恰与我们别处拿到的价矛盾——这是 token 直连
@@ -2183,19 +2094,15 @@ class QunarCrawler(BaseCrawler):
                 self.logger.info(
                     "[qunar] httpx 1999 文案不可信（跨航线同文案）——按门拒记录")
                 return None
-            # 碎片响应仅价格无明细：裸价曾直入阈值告警并污染去抖基准
             # （0.5x 幻觉价守卫依赖明细，此路径完全裸奔）——整单拒收走重试。
             # 起分片形态已可还原，此路只剩真截断/风控形态
             self.logger.warning("[qunar] httpx 响应无明细，拒落价防污染")
             return None
         # 行价=本渠道明细最低价（与浏览器路径同律）：顶层 minPrice 每请求
-        # 重摇、且不再参与取价——散点与明细两套来源曾造出 1-2 倍内的
         # 幻影低价窗口（渠道指纹比 p50=0.978 低价侧漂移的源头之一）
         prices = sorted({f["price"] for f in flights if f.get("price")})
         if not prices:
-            # 有行但全无价（r401）：`min(())` 抛 ValueError，异常穿过
             # `_fetch_one` 后被外层记成 error 且**不带任何证据**——实测
-            # 2026-10-27 09:30 两条 SHA→HAK 就长这样：H5 empty、
             # API「ok 但 0 行、note 却是无票文案」，读者无法判断到底
             # 是没票、被拦、还是解析挂了。按"有行无价"这一事实记账。
             self.last_soft_reject = {
@@ -2514,7 +2421,6 @@ class QunarCrawler(BaseCrawler):
                 for t in snap["response_texts"]:
                     _blank = self._blanket_gate_text(t)
                     if _blank:
-                        # 通道级门拒（r400）：不是无票，也不是登录墙
                         self.last_soft_reject = {
                             "kind": "blanket_gate", "note": _blank}
                         self.logger.info(
@@ -2539,13 +2445,11 @@ class QunarCrawler(BaseCrawler):
                     if _sig:
                         self._last_challenge = _sig
                         self._mark_login_signal(_sig)
-                # 无证据的空（r400）：一没拦到响应、二页面正文是空的、
                 # 三没有任何风控/无票证据。这既不是"站点说没票"，也不是
                 # 明确的登录墙/人机验证——它只是"这一趟什么也没拿回来"
                 # （导航失败、白屏、超时后页面还在转）。此前它落进
                 # `login_suspect ? login : empty` 的 else 分支被记成 empty，
                 # 即向读者宣告"今天确实没有航班"。
-                # 实测（SHA→HKG 2026-11-16）：H5 返回 None、body 空、
                 # 无 challenge，被记 empty。真无票的概率不该由"没证据"
                 # 来支撑——按 error 记（基础设施层没拿到东西），让人去看
                 # 现场而不是相信一个凭空的"无票"。
@@ -2567,7 +2471,6 @@ class QunarCrawler(BaseCrawler):
             self._save_token(snap)
             self.logger.info("[qunar] token 已刷新，有效期 %dh", self.TOKEN_TTL_S // 3600)
 
-        # 解析响应价格（明细为空时拒落价：与 httpx 路径同防——裸价曾
         # 绕过 0.5x 幻觉价守卫直入告警/去抖）
         if snap["response_texts"] and flights:
             text = snap["response_texts"][0]
@@ -2584,8 +2487,6 @@ class QunarCrawler(BaseCrawler):
                 return (float(min(prices)), flights)
         return None
 
-    # ───── 国际支线（r325，调研 _scratch/intl/report_qunar.md）─────
-    # 国际只有 H5 单腿（PC 面 2026-10 实测 302→404 断供）：touchInterList
     # 与国内 touchInnerList 同族（同 SPA/同 Bella/同 binfo 行结构），但
     # 未登录=1999 硬拒（国内是软性空列表）——生产 .qunar.com 主域登录
     # cookie 同域直接生效。风控状态机（Judge 源码实证）：业务 code
@@ -2664,7 +2565,6 @@ class QunarCrawler(BaseCrawler):
             self.logger.warning("[qunar][intl] %s 同轮重试异常: %s", date, e)
         return []
 
-    # r336 T1/T2：intl filter 字典面的行级 join 词表。白名单收口
     # 「宁缺勿错」：渠道未来新增同槽词（如「需落地签」）不自动透传，
     # 按同槽扩表并过词面安全集审（LESSONS 二十八§1 新字符过禁律）
     _INTL_VISA_WORDS = ("需过境签",)
@@ -2818,7 +2718,6 @@ class QunarCrawler(BaseCrawler):
         if not isinstance(data, dict):
             return [], ""
         # 容器键两代形态并存：登录态真报文=flights（R40 census 60 行
-        # 实测，生产 21:48/21:51 登录后两连败实锤），调研期预期=routes
         # ——flights 优先，routes 保兼容
         flights = cls._extract_intl_flights(
             data.get("flights") or data.get("routes"),
@@ -2903,13 +2802,11 @@ class QunarCrawler(BaseCrawler):
             trans = str(f.get("transCity")
                         or (info.get("transCity")
                             if isinstance(info, dict) else "") or "").strip()
-            # r326 补采：渠道只为 1 转行下发 transCity（495 行冻结语料
             # 429 行多段、74 行多段断供——断供行以「直飞」身份进直飞池
             # 污染幻影守卫锚中位+读者把两转 26h 行程当直飞）。code[] 段链
             # FNO|FROM-TO|DATE 链式推导：段间衔接港=转点、同号续段=经停
             # 不换机不入转点；渠道真值在场即定谳不覆盖；城市名走
             # city_name_of 统一链（国际 177 城→国内反查→裸码，裸码真值
-            # 仍优于误判直飞）
             _tc: list = []
             if not trans and isinstance(code_val, list):
                 _segstrs = [str(x).strip() for x in code_val if str(x).strip()]
@@ -2944,11 +2841,9 @@ class QunarCrawler(BaseCrawler):
             if not (QunarCrawler._RE_REDUCE_DESC.fullmatch(_rd)
                     or _rd == "成都两场互通"):
                 _rd = ""
-            # r336 T1：中转城市过境签标注（filter 字典面 join）——
             # 多转点任一命中即落（行程含该中转地=资格约束对整程生效）。
             # 双通道（push 审校 P3 收口）：码域主通道=链推导转点码
             # airport_city_code 归一后直查（行级展示名「台北桃园」与
-            # filter 归一名「台北」词面域失配曾 7 行零贴签）；词面
             # 兜底通道=渠道真值 transCity（无段链可推码）全等查
             _visa = ""
             if _tc:
@@ -3005,7 +2900,6 @@ class QunarCrawler(BaseCrawler):
                     (info.get("arrAirport") if isinstance(info, dict) else "")
                     or "").strip()) else {}),
                 **({"transCity": trans} if trans else {}),
-                # 经停标记（r329：binfo.stops=="1" 结构化真值，与
                 # transNotice 停词面 14/14 同现双信号；intl 无 stopCitys
                 # 载体城市不造值——normalize stopover 真值短路 + webui
                 # stoptag 全链现成，PC binfo1.stops 同名同义跨端在册）
@@ -3020,12 +2914,9 @@ class QunarCrawler(BaseCrawler):
                     f.get("depTerminal") or info.get("depTerminal") or "").strip()) else {}),
                 **({"arrTerminal": _at} if (_at := str(
                     f.get("arrTerminal") or info.get("arrTerminal") or "").strip()) else {}),
-                # 决策标签（r329 白名单：reducePriceDesc 词面挂 labels
                 # 既有出口，与 PC priceLabel/H5 listLabel 同出口三端
-                # 同消费；无值不落键同族律）；r336 T1 过境签词同出口
                 # 「·」联接（H5 _h5_labels_of 同形态）
                 **({"labels": _label} if _label else {}),
-                # r336 T2：渠道廉航标注 join（binfo.name[] 航司中文名
                 # 任一命中即落）——normalize `if not f.get("lcc")` 门
                 # 让位，静态 AIRLINE_LCC 二字码表不覆盖的国际廉航
                 # （OD/D7/FD/SL/IJ/GK 族）由渠道权威词面补齐
@@ -3036,13 +2927,11 @@ class QunarCrawler(BaseCrawler):
             # 观察哨（intl 恒空/恒档键族）：
             # ticketInsufficient（键名语义「票不足」，词面载体恒缺席）
             # 翻非空=按 fewTicket 出口评估；
-            # dataExt.isLimitPrice：r337 首火取证结案（10/528 行翻 true，
             # 全部 PVG_SFO 单 dump 同一拼接行群，listTag=英文供给码
             # LBF_1^CPC/ASA^CPC 零中文词面、价非 dump 最低）=维持不采；
             # 哨继续，观察面=「true 行出现配套中文词面 / 价变异常聚集」
             # （ctrip limitPrice 哨同律取证）；载体注记：dataExt 与
             # luggageAvgPrice 本代已迁入 extparams（JSON 串）内侧，全量
-            # 键 diff 按新路径核对，行级顶层缺席勿误判断链；
             # luggageAvgPrice 恒 0，翻非零=行李购买价域事件。
             # 旧哨 extparams.unionPtripFlightNo 退役：intl extparams 键域
             # 已整代更换（该键在新代 dump 全量缺席，哨前提消失空转），
@@ -3082,7 +2971,6 @@ class QunarCrawler(BaseCrawler):
         时序丢体风险，q4 实证）。频率纪律沿用 fetch() 外壳错峰/退避。"""
         results: List[FlightPrice] = []
         fc, tc = from_city.upper(), to_city.upper()
-        # 链路闸门（r1063 T8）：国际只有这一条浏览器通路，被策略停用时
         # 如实返回空（这条日期本轮不采），不 return 整个查询、不记失败。
         if not self.path_gate("H5", "intl"):
             return results
@@ -3113,7 +3001,6 @@ class QunarCrawler(BaseCrawler):
                 page.route("**/*touchInterList*", _cap)
                 try:
                     page.goto(url, wait_until="load")
-                    # r387：等**流式分页收尾**再走（asyncComplete=True），
                     # 不能"拿到首包就 break"——首包固定 60 条，尾包才齐
                     # tcount（实测 8 包 / 133 条）。无首包时也最多等 24s。
                     # 收尾判据用「唯一行数稳定」而不是只看末包：
@@ -3190,7 +3077,6 @@ class QunarCrawler(BaseCrawler):
                                 for x in (_ch.get("code") or [])
                                 if x), round(float(_ch["minPrice"]), 2))
                             # 双门节流：fc 缓存 + 全程 ≥600s 一次
-                            # （r53b 事故：首輪 22 航線每條新 fc 連發
                             # interdetail 導航=風暴，08:44 起 1999 全線
                             # 硬拒——會話預算律，導航計入速率檔）
                             if (_fc != getattr(self, "_detail_fc_last", None)
@@ -3242,7 +3128,6 @@ class QunarCrawler(BaseCrawler):
                 self._sleep()
                 continue
             if risk == "login":
-                # r385 受控 A/B（同 profile、零介入、6 轮 × SHA→LHR）：
                 # 1999 只在首轮出现，紧接着 5 轮全部出数——**同一会话
                 # 未重登就自愈**。真登录墙不会自愈，故 1999 单次是
                 # "间歇放行"而非"会话失效"。
@@ -3270,10 +3155,8 @@ class QunarCrawler(BaseCrawler):
                     self.path_note("H5", "login", date=date,
                                    detail="国际列表 1999/8 连续 %d 次"
                                           "未放行（疑会话失效）" % _n)
-                    # 撤掉本轮早先那条 soft_reject（r408）：升级成 login 时
                     # 若把"单次间歇放行（免登录冷却）"留在账上，同一次查询
                     # 就同时写着"单次、不用管"和"连续 2 次、请重登"——两条
-                    # 互斥结论并列。实测 2026-10-27 10:39:22 同一
                     # attempt_id 正是如此。只撤本轮同日那条，不碰历史。
                     _kept = [p for p in self.paths[:-1]
                              if not (p.get("path") == "H5"
@@ -3284,7 +3167,6 @@ class QunarCrawler(BaseCrawler):
                         "[qunar][intl] %s 1999/8 连续 %d 次未放行——疑会话"
                         "失效，请在配置页「渠道登录」重登 qunar", date, _n)
                 elif _n >= 2:
-                    # 认证 Cookie 仍在场：重登也救不回 1999（2026-11-02
                     # 实测），按限流/软拒退避，不催用户重登、不叠风控。
                     self.path_note("H5", "soft_reject", date=date,
                                    detail="国际列表 1999/8 连续 %d 次，"
@@ -3361,8 +3243,6 @@ class QunarCrawler(BaseCrawler):
             if flights:
                 # 出数即证明会话可用：清该航线 1999 计数（连续语义复位）
                 self._qn1999_streak.pop("%s|%s|%s" % (fc, tc, date), None)
-                # 成功也记地址（r409）：与 r407 同律，这次是国际列表页，
-                # 带 depCity/arrCity/goDate——复现时参数一目了然。
                 self.path_note("H5", "ok", rows=len(flights), date=date,
                                url=self.INTL_URL_TPL.format(
                                    from_name=urllib.parse.quote(
@@ -3401,12 +3281,9 @@ class QunarCrawler(BaseCrawler):
                 self.logger.warning(
                     "[qunar][intl] %s 未解析到价格（响应 %d 份%s）",
                     date, len(bodies), f"，风控态 {risk}" if risk else "")
-                # 有响应但解析不出价（r403）：不断言无票，记 error 供排查。
-                # r1063 T66：**留现场**——只有一句"没解析出"等于让人重新猜。
                 _scene = self.save_parse_scene(
                     bodies, tag="intl_%s" % str(date)[-5:],
                     anchors=("transCity", "flight", "price", "class="))
-                # r1063 T67：**网页版停服**要单独识别——它不是"解析没对上"，
                 # 而是"这条通路已经不存在了"，重试再多次也不会好。
                 # 现场实证见 `user_data/qunar/parse_fail/`：errorMsg 里写着
                 # 「去哪儿旅行网页版机票查询及预订服务已停止提供，请前往…App」。
@@ -3418,7 +3295,7 @@ class QunarCrawler(BaseCrawler):
                     self.mark_service_closed(_closed, permanent=True)
                     self.path_note(
                         "H5", "unsupported", date=date,
-                        detail="去哪儿网页版已停服（请走 App）：" + _closed[:80])
+                        detail="去哪儿网页版已停服：" + _closed[:80])
                     try:
                         from core import degraded as _dg
                         _dg.note("service_closed", self.name,
@@ -3641,7 +3518,6 @@ class QunarCrawler(BaseCrawler):
             arr_d = (info.get("arrDate") or "").strip()
             if not (dep_t and arr_t and dep_d and arr_d):
                 continue
-            # 值机时效风险警示（listPopView 弹层；r254 复核转常态备案：
             # H5 侧 10-05/10-06 代 5-6/代 在场、出口在产消费，键健康，
             # 观察哨结案改纯备案）：「临近起飞请先到值机柜台确认仍有
             # 时间值机/出票失败自动取消/已出票退改损失自负」——载体行
@@ -3697,7 +3573,6 @@ class QunarCrawler(BaseCrawler):
             # 载体在此（shareCarrier 只在 codeShare 行、PC shareAirline
             # 同键=共享行专属）。H5 兜底路径专属源（PC 主路径无此键，
             # 复活期归零属断供非回归）。全角分隔符归一；「null」垃圾
-            # 串不落（mainCarrier 家族曾现字符串 null）；共享行不落
             # （承运信息由 shareCarrier 词面承载，防两键同屏混淆）；
             # 仅中转行落（单段无「各段承运」语义）。消费端渲染门带
             # 非共享行独立档（「承运·」词面），三端同轮接线。
@@ -3711,9 +3586,7 @@ class QunarCrawler(BaseCrawler):
             # 假衔接源头掐灭（5/5 真实样本验证）：H5 的 binfo2 是 binfo1
             # 的复制，binfo2.depTime == binfo1.depTime == 整体起飞时刻，
             # 此时 (dep−arr)%1440 = 1440−全程 的回绕垃圾（全程>12.5h 时
-            # 绕过 normalize 物理守卫，线上 345 条假「停 X:XX」实锤）——
             # 缺独立第二段时刻或与整体起飞相同都弃算（宁缺勿错）。
-            # 缓采挂哨（r308 渠道调研）：binfo1.totalDuration 在中转行
             # =首段飞行时长（「4时50分」290min ≠ totalMinute 470 全程），
             # 直飞行=全程（已采 totalDuration 同值零增量）——二段时长
             # 无独立源（binfo2 复制态），单落首段呈半截信息不采；哨=
@@ -3761,7 +3634,6 @@ class QunarCrawler(BaseCrawler):
             # 直飞行无此键），中转行直接采信——上面 binfo2 猜衔接链路
             # 降为无 transInfo 时的兜底（binfo2 是 binfo1 复制、整体
             # 时刻口径，只能算不能信）；lay2dep 同步换真二段起飞时刻
-            # （旧值=binfo2.depTime=整体起飞，明细「二段 X 起飞」曾
             # 一直显示整体起飞时刻）
             lay2dep = ((b2.get("depTime")
                         if isinstance(b2, dict) else "") or "").strip()
@@ -3788,21 +3660,17 @@ class QunarCrawler(BaseCrawler):
                     sdi = ti.get("secondDepInfo") or {}
                     if isinstance(sdi, dict) and sdi.get("time"):
                         lay2dep = str(sdi["time"]).strip()
-            # 经停城市（修订旧注释误判）：H5 实际键名为复数
             # stopsCitys，字符串形态挂 binfo/binfo2 层
             # （binfo2 常是 binfo1 复制，两级互为兜底）；9/25-10/06 六份
             # 报文实测全为空串、真值分隔符未采样到，按 PC 口径把常见
             # 分隔符归一为「;」透传。stopsAirPort 半边退役（载荷卫生
             # tam 先例，零消费孤儿键，与 PC 路同轮收口）
             # 读取无条件（中转行 binfo1.stopsCitys 同样照落——陇南/
-            # 阿拉尔真值 10-05/10-07 dump 在案，r331 防回归钉
-            # test_r331_fields 锁此通道），换源门只管下方 transInfo 补缺
             sc = ((info.get("stopsCitys") or b2.get("stopsCitys") or "")
                   .strip().replace(",", ";").strip(";"))
             # 渠道恒逗号占位「,」经上面 replace 成裸「;」——纯分隔符
             # 形态视为占位落空串（卫生修复：中转行 30 行/轮脏值
             # ";" 进 extra 污染覆盖率统计；真值「西安;库尔勒」剥后非空不受影响）。
-            # 补前导/尾部分隔符伪影：渠道「,庆阳」曾归一成
             #「;庆阳」放行（DB 99 行在案）——两端 strip(";") 同步根治，
             # 下方纯分隔符断言保留作防御
             if not sc.strip(";"):
@@ -3842,7 +3710,6 @@ class QunarCrawler(BaseCrawler):
             dep_term = (info.get("depTerminal") or "").strip()
             arr_term = (info.get("arrTerminal") or "").strip()
             # 中转行 arrTerminal 语义修正：binfo1.arrTerminal 是
-            # 首段到达=中转楼，与 arrTime/arrDate 的整体口径错位（DB 实锤
             # 2552 行非空仅 166 与 transTerminal 同源—— 修了
             # 时刻两键漏了楼号）。整体到达楼真值在 transInfo.secondArrInfo
             # （乌→沪 24/24、27/27 非空），有值才覆盖、空串不覆盖（宁缺
@@ -3915,7 +3782,6 @@ class QunarCrawler(BaseCrawler):
             # （extparams.businessClassMinPrice 正数 32-45% 在场，0=无
             # 公务舱/未报价占位——economyClassMinPrice 恒等 minPrice
             # 纯重复不采）
-            # 断供备案（防下轮观测误判回归）：bizPrice/
             # childPrice/infantPrice 三键为 H5-only 源，PC 行
             # businessClassMinPrice 恒 0 且无 bizVendorPrice（调研
             # 定证无源非漏采）——09:52 起 PC 独占主路径后
@@ -3967,12 +3833,10 @@ class QunarCrawler(BaseCrawler):
             # 白名单通道现成）。另备：binfo1.totalMinute（结构化全程
             # 时长 int，与重建值互证预验）为中转 totalDuration 重建
             # 失效时的换源首选，非失效不采。
-            # 扩员（r324 渠道调研 PC extparams n=135 值域）：newUser
             # NoRisk/weiXinDirect/needShowBuyHigherPayLabel/
             # filterShareShowAct 同门恒 false——任一翻 true 按「新客
             # 保障/渠道直连/升舱引导」购买资格域先词面取证再立项；
             # PC 停摆期仅离线备案，随路径恢复一并复验。
-            # 哨位升级（r308 渠道调研）：套餐域新键
             # listLowestPackageCutPrice（列表级锚，每 dump 1-2 恒值，
             # 与 min(minPrice) 逐 dump 配对 8/9 精确相等）——取值
             # < 本 dump min(minPrice) 时=「套餐拆分价击穿列表最低」
@@ -3980,10 +3844,8 @@ class QunarCrawler(BaseCrawler):
             # 形态已漂移 str"1560.0" vs int 1560 双态并存——哨位脚本
             # 一律数值比较（float() 归一），禁字符串等值比较，防
             # 哨位自伤假阳。
-            # r321 首例事件（孤例不立案）：GS6549/KN2918 行
             # packageCutPrice=2204 < lowPrice=2350（1/219，bvp 缺席），
             # 同 dump listLowestPackageCutPrice=1849 未击穿列表最低
-            # 1750（列表级无事件）——跨轮复现 ≥2 再按套餐价决策域
             # 立项
             # 退改（extparams.refundChangeRule，嵌套 JSON 串 47/71 在场，
             # 内含 returnFee/changeFee/timeStamp）：只收前两键成短 JSON
@@ -4012,14 +3874,12 @@ class QunarCrawler(BaseCrawler):
             trans_bag = ("direct"
                          if (trans and (f.get("flightMark") or {})
                              .get("freeLuggage") is True) else "")
-            # 观察哨（r308 渠道调研两恒值域）：①flightMark.cabinTypes
             # （["2"]:345/["1","2"]:184/["1"]:2 内部码，与 bizPrice>0
             # 双向不完全相关、语义未证）——值域出现 "3" 或与 bizPrice
             # 相关性翻转时按舱位域调研（公务舱可报信息现由 bizPrice
             # 承载）；②bizVendorPrice 恒值族 sellStatus/transferLowest/
             # highCostPerformance（恒 0/false/空串）——翻非恒值时分别
             # 按「不可售/中转最低/高性价比」域立项（现值纯占位）。
-            # 扩员（r324 渠道调研 bvp 行 66 全键值域）：userMsgCopy/
             # userMsgCopyPrice/roundingDownPrice/hasUnionPack/
             # leftTagType/flightItemType/airTrainTransferShow/
             # bigTrafficAirTrain/flightAndTrainNearBy/nearbyFlight/
@@ -4062,11 +3922,8 @@ class QunarCrawler(BaseCrawler):
             _ac = "/".join(p for p in (iata2(_s[:2])
                                        for _s in code.split("/")) if p)
             # 全程时长（str 槽位无值不落，与 PC 出口同口径）。词面归一
-            # dur_min→fmt_dur：顶层 transTime 原词面透传曾把中转行英文
-            # '25h40m'/'5h' 全量染进 DB（r244 before 基线 416/416=100%，
             # 数值全对纯词面缺陷；消费端 normalize 有同型归一但 DB/CSV/
             # API dur 面原词面出场）。unparseable 原样保留不造值。
-            # 兜底哨（r308 渠道调研口径结案的连带面）：totalDuration
             # 兜底在中转行=首段飞行时长语义（binfo1.totalDuration 实证
             # ≠全程 totalMinute，见 _extract_flights_obj 缓采挂哨）——
             # transTime 在场时兜底不可达（268/268 满勤）故现行为正确；
@@ -4088,7 +3945,6 @@ class QunarCrawler(BaseCrawler):
                 "arrTime": arr_t,
                 "depDate": dep_d,
                 "arrDate": arr_d,
-                # 「属性不适用即落空串」残留族无值不落键（r241 观测
                 # 立案 8 键，与 PC 出口同轮对齐；中转/有值照落）
                 **({"transCity": trans} if trans else {}),
                 **({"crossDayDesc": _cdd}
@@ -4097,7 +3953,6 @@ class QunarCrawler(BaseCrawler):
                    else {}),
                 **({"totalDuration": _td} if _td else {}),
                 **({"layover": lay} if lay != "" else {}),
-                # 空串不落（与 PC 出口同口径）：直飞行曾恒带空串落库
                 **({"lay2dep": lay2dep} if lay2dep else {}),
                 **({"transGoDate": _tgd} if _tgd else {}),
                 # 停留来源标记：transInfo=渠道结构化真值（flightnorm 对
@@ -4120,7 +3975,6 @@ class QunarCrawler(BaseCrawler):
                 # （flightMark.planeType 75/75 空串）不移植；经停标记走
                 # extparams.stopFlight 布尔（6/6 与 DOM「停」行交叉一致）
                 # → normalize 产 stopover。
-                # cabinDegree 不落 cabin（r222 dump 定谳撤伪语义出口）：
                 # 该键只在中转行出现、值域漂移（9/25 实测 T/Q/E → 10-05
                 # A/L/N/R1…，含两字符 'R1'），10/10 'A' 行全为中转且价位
                 # 1747-1950（头等价位应 3-5×）——是段级折扣桶（多来自
@@ -4130,13 +3984,11 @@ class QunarCrawler(BaseCrawler):
                 # 「头等舱」）。宁缺勿错：cabin 键不产，原始值留 dump 备研。
                 # 机型/体量（上方注释块：binfo.name[1]，normalize
                 # cabin_text 已消费 plane 拼舱位行、webui planeSize 白名单
-                # 既有渲染位零改动）；无值不落键（r242 after 观测 r1
                 # 抓漏：中转行空串平铺，与 PC 出口 walrus 门同口径；
                 # fullmatch 锚定已拒脏形，门只管「本行无词面」）
                 **(({"plane": plane_txt} if plane_txt else {})),
                 **({"planeSize": plane_size} if plane_size else {}),
                 # 新决策字段：余票紧张标签（值域实测仅「票少」）；
-                # 无值不落键（r241 残留族收口）
                 **(({"fewTicket": _ft}
                     if (_ft := (f.get("fewTicketStr") or "").strip())
                     else {})),
@@ -4148,7 +4000,6 @@ class QunarCrawler(BaseCrawler):
                 # 中转各段承运航司名（carrierSimpleName，非共享中转行
                 # 专属；无值不落键同上）
                 **({"shareAirline": _share_air} if _share_air else {}),
-                # 无 addon 信息不落键（r242 after 观测 r1 抓漏：中转行
                 # 空串平铺，「无餐食/无免费托运」渠道显式词面是有值形态
                 # 照落——空串只代表信息缺席）
                 **(({"meal": meal} if meal else {})),
@@ -4184,7 +4035,6 @@ class QunarCrawler(BaseCrawler):
                 # 决策标签（调研④ dump 实证，与 PC priceLabel 的
                 # labels 键同出口；PC 软拒期间 H5 侧本就无标签源）
                 # 传 info：背书真值在 binfo 层（层级修复见函数注）；
-                # 无值不落键（r241 残留族收口）
                 **(({"labels": _lbh}
                     if (_lbh := QunarCrawler._h5_labels_of(f, info))
                     else {})),
@@ -4196,7 +4046,6 @@ class QunarCrawler(BaseCrawler):
             if infant_price is not None:
                 row["infantPrice"] = infant_price
             if biz_price is not None:
-                # int 协议：渠道价无小数语义，float 透传曾
                 # 让 alerter isinstance(int) 门静默缺席 compare 公务词条
                 row["bizPrice"] = int(biz_price)
             if refund_txt:
@@ -4252,7 +4101,6 @@ class QunarCrawler(BaseCrawler):
 
     # ==================== DOM 兜底（touch 页渲染后列表） ====================
     _RE_HHMM = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
-    # 价格容千分位（"1,234"——渠道改格式时整渠道曾静默空转）
     _RE_PRICE = re.compile(r"^[￥¥]?(\d{1,3}(?:,\d{3})+|\d{3,5})$")
     _RE_FNO = re.compile(r"[\u4e00-\u9fa5]{0,6}((?:[A-Z][A-Z0-9]?|\d[A-Z])\d{3,4})")
     # 航班号合规校验（联程混淆码守卫）：IATA 号=两位航司码+
@@ -4304,7 +4152,6 @@ class QunarCrawler(BaseCrawler):
                 f["arrDate"] = (d0 + _td(days=days)).strftime("%Y-%m-%d")
             except ValueError:
                 f["depDate"], f["arrDate"] = date, ""
-            # crossDayDesc/transCity 无值不落键（r241 残留族收口：
             # DOM 兜底路径与 _extract_flights_obj 同键缺席口径对齐，
             # 「转」状态机路径有值才写）
             if cross:
@@ -4368,7 +4215,6 @@ class QunarCrawler(BaseCrawler):
                     cur["_pend"] = int(mm2.group(1)) * 60 + int(mm2.group(2) or 0)
                 continue
             # 机场名消歧行只出现在「转/停」标记之前；标记后的同形行是
-            # 中转城市（乌鲁木齐=URC 最常见中转城市，硬编码跳过曾致 URC
             # 中转班 transCity 永缺、整行判直飞）
             if not cur.get("_via") and seg.startswith(("浦东", "虹桥", "乌鲁木齐")):
                 continue
@@ -4400,7 +4246,6 @@ class QunarCrawler(BaseCrawler):
                 cur["transCity"] = seg
                 continue
         close()
-        # _via 写入端根治（fliggy 同律 r223）：DOM 状态机内部哨兵不得随行
         # 出解析器——「停」直落 stopover，「转」已由状态机直落 transCity
         # 无残留键；normalize 读层 pop 保持双保险（幂等不翻转已定语义）
         for f in out:
@@ -4410,7 +4255,6 @@ class QunarCrawler(BaseCrawler):
         # 群体锚，单行价 < 中位×0.5 视为页面异源模块污染弃行。本路径流式
         # 形态（价格行即 close、第二价格行静默丢弃）必须有群体防线兜底：页面尾部
         # 推荐/日历模块凑齐「时刻+航班号+价格」即可造出幻影低价行
-        # （fliggy CA8564 同构事故；合法跨舱位双价与明细群同量级不误伤）
         if len(out) >= 4:
             med = sorted(f["price"] for f in out)[len(out) // 2]
             kept = [f for f in out if f["price"] >= med * 0.5]

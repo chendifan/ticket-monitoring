@@ -178,11 +178,3 @@ def test_map_supported_in_both():
         seg = s[i:i + 500]
         assert "get(self.name" in seg, "%s 必须按 self.name 取覆盖值" % name
         assert 'week_calendar_harvest' in seg, "%s 缺省要回退到全局开关" % name
-
-
-def test_note_explains_why_per_channel():
-    """注释里要写清"为什么需要按渠道"（飞猪无价 14.8s/次），否则后人会删掉。"""
-    s = _src("fliggy.py")
-    i = s.index("week_calendar_harvest_map")
-    seg = s[max(0, i - 400):i + 400]
-    assert "无价" in seg or "14.8" in seg, "要把飞猪的实测结果写进注释"

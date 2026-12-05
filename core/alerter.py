@@ -7,8 +7,7 @@ import re
 import uuid
 from datetime import datetime, timedelta
 from typing import List, Optional
-
-from .models import FlightPrice, Route, price_band_ok, render_dir
+from .models import FlightPrice, Route, price_band_ok
 from .flightnorm import _hhmm, _dur_min, cabin_clean, cabin_class
 from .airlines import resolve_codes
 
@@ -27,11 +26,9 @@ NEAR_RATIO = 0.10
 # 取消率异常门控单源（第七批，仿 NEAR_RATIO 旋钮模式）：明细
 # 总表次行仅 ≥ 此阈值才出「取消率N%」警示词（tongcheng sts tt=9 结构
 # 化真值，生产常态 0-13%）——常态行加词会系统性抬高次行两行容量回退
-# 率（_plan_sub 教训），门控后异常行信息价值最高。勿在 report/
 # webui 散落字面量
 CANCEL_RATE_ALERT = 15
 
-# 舱位码 → 中文三大类（r222 上收 flightnorm.cabin_class 单源别名：
 # 串舱守卫与展示映射同表同函数，字母高档码不再借双表分叉绕过守卫）
 _cabin_cn = cabin_class
 
@@ -41,7 +38,6 @@ _cabin_cn = cabin_class
 # 列表价已是可支付口径，按经验垫的 100 与数据不符，且系统性
 # 压飞猪达标、放大去抖「幻影涨 ￥100」重推。保留常量做口径旋钮：
 # 渠道口径若再变更改此处，_qual_price 全链（hits/KPI/曲线旗标）同生效
-# 启用前提（r331 推送审校备案）：pad>0 时告警比价链自带「税前」小标
 # （report.py 比价链段），日报路径价格行无同款披露位——启用日须
 # 同轮补日报侧披露，防两口径差对日报读者不可见
 FLIGGY_TAX_PAD = 0
@@ -104,18 +100,15 @@ def _has_free_bag(f) -> bool:
 _RE_NO_BAG = re.compile(r"(?:无|不含|需另购|另购|收费)(?:免费)?(?:托运|行李)")
 
 
-# 档位词面单源（收编 审校 P1-2 挂账：_legend_line/图 markdown
 # 头×2/report 两处图例/_suggest_line 手抄散点，改词只动此表）。键序=
-# 判定梯度同向。四投影语义：全词=PNG 图例/图头长词面；短词=钉钉图例
+# 判定梯度同向。四投影语义：全词=PNG 图例/图头长词面；短词=推送图例
 # 40 半角预算压缩词（仅 🟩 有别，全词 41/40 进不来）；转写词=强提醒
 # 通道 emoji 转写（尾随空格有意，空串=不入转写表）；over 无 emoji 点=
 # 默认态不占语义点（定律）。fall 的 ▼ 仅图内（推送文本回落=
 # ↩️ 回落出线，属航线状态非价格档，不入转写表）。webui 前端豁免区
 # （跨语言无法 import，同步律注释+test 源码钉代管）与 emoji 点位三分
 # 支行（判定逻辑非词面）备案不收。
-# 符号轴占用表（r339e P1-1 防第三例）：🎯🟩🟨▼🔥🚨🔔↩️ 为四档+
 # 状态语义点，非档位推送形态（特价/雷达等）标题**不得复用**——🎯
-# 曾被特价标题复用致邮件横幅误标「达标·可出手」（特价与达标阈值
 # 不同轴）；新推送形态选符号先对表，取 💰📣📌 等未占用位
 _TIER_TABLE = (
     # key emoji 全词 短词 转写词
@@ -132,8 +125,7 @@ TIER_TRANSCRIBE = {k: t for k, _e, _f, _s, t in _TIER_TABLE}
 # 总表/TOP5 图 markdown 头档位片段（alerter ×2 手抄收口）
 # mkt 槽用 SHORT 词（「行情破线」→ SHORT）为头注 40 半角预算所迫——
 # 勿「顺手统一」成 FULL 词（走势环注/summary 用 FULL 单源投影），
-# 顶破预算即折行（P3-6 备案：两种词长并存是有意设计非漂移）
-_TBL_HEAD_TIER = f"深绿={TIER_FULL['qual']}·描绿={TIER_SHORT['mkt']}"  # P2-7 色面词面与 webui/图内统一（实绿→深绿）
+_TBL_HEAD_TIER = f"深绿={TIER_FULL['qual']}·描绿={TIER_SHORT['mkt']}"
 # 「行情」短标微常量（第五词面：既非全词也非短词/转写词——_suggest_line
 # 蹲守前缀与 kpi_tier_txt 破线未达标尾注同族共用）
 _MKT_SHORT = "行情"
@@ -144,7 +136,6 @@ _TREND_MISSING_NOTE = "> ⚠️ 近7天趋势暂缺"
 # 「·行情」短注全词：产出（KPI 降级链档、破线尾注）与剥段消费
 # （_mini_split 去短注档）同出一源——词面改版日只改此处，剥段匹配
 # 串不与产出分叉（触发档显形族：超宽行短注剥不掉静默烂尾）。
-# 分隔符「·」非强调字符（r302 P3）：裸 * 是钉钉 markdown 强调标记
 # 字符，跨段双星结构可达（聚合推送逐 entry 展开 KPI），换非强调
 # 分隔符从结构上除名配对危害类；· 生产安全集在产（KPI pct 中档
 # 「低￥199·10%」/PNG summary 同词面），计宽与 * 同 1 半角=降级链
@@ -153,9 +144,7 @@ _MKT_NOTE = "·" + _MKT_SHORT
 # 「（行情价）」括注全词：alerter 降级链首档、report 日报 KPI 尾注、
 # notifier 剥注表（_MKT_NOTE_DUPS）三面同源——「行情价」本体取
 # TIER_TRANSCRIBE 投影，括号是标点变体。
-# 备案（r302 P3-1）：括注档在 KPI 行1 降级链为生产价域不可达档
 # （需 base1≤30 即 2 位价，4008 条实账 0 条；星注才是现实注档，
-# 链序正确勿动）——防未来误判「括注档失效」或按「括注才是主档」
 # 做错误优化
 _MKT_NOTE_PAREN = "（" + TIER_TRANSCRIBE["mkt"].strip() + "）"
 
@@ -192,7 +181,7 @@ def _low_txt(price, th, platform):
     分叉，pad=0 时飞猪行恒挂「(税前)」假警示）。"""
     low = gap_txt(price, th, True)
     if FLIGGY_TAX_PAD > 0 and platform == "fliggy" and price < th:
-        return low + "（税前）"   # 全角为语境定版（r1553 审档：半角在
+        return low + "（税前）"
     return low                    # 「真达标(税前)」语境语义不通，双钉在案；
                                   # 括注无全局统一体系：(截)/(等N家) 半角是
                                   # 宽度预算定版，勿以此处为据改词面
@@ -247,7 +236,7 @@ def _near_txt(ratio):
     =JS Math.round 语义——banker 偶数舍入在 2.5/4.5/…中点比前端
     低一档，同价两端词面分叉）。「擦边0%」与档位词字面自相矛盾
     （擦边=距线 0%？读者需回看差￥N 才能解）；词面不用「<1%」——
-    尖括号家族是钉钉 markdown 全禁字符（HTML 标签解析吞字风险）；
+    尖括号家族是推送 markdown 全禁字符（HTML 标签解析吞字风险）；
     纯读感词面，NEAR_RATIO 带宽判定不动。"""
     p = TIER_FULL["near"]
     pct = ratio * 100
@@ -284,7 +273,6 @@ def _rest_seg(title: str, items: list) -> str:
         shown.append(it)
         used += cost
     if not shown:
-        # 单条超长连第一条都装不下：整段静默丢曾让「另监控」辅信息
         # 归零且读者不知有未列入项——预算内挂「等N条」计数留痕；
         # title 本身近满时维持裸 title（整行 60 字符预算是地板约束——
         # 与 notifier title[:60] 字符截断同量纲，勿按「半角」误改）
@@ -314,12 +302,10 @@ def kpi_tier_txt(label, price, th, qual_hit):
         gap = gap_txt(price, th, qual_hit)
         # 破线未达标=🟩行情档消歧（推送审校 P0）：「低￥N」词面
         # 在四档语言属真达标档（建议出手），图内 summary 脱离消息上下文
-        # 即被读成可出手——调用方如实传的 qual_hit 在 diff<0 分支曾被丢
         # （文本侧同场景有 🟩+·行情 双消歧，PNG 裸奔）；恰达线 gap_txt
         # 内已分档不动。总表/日报 summary 三端随此收口。
         # 达标态对称显名：破线档有「·行情」单向消歧，正向档裸
         # 「低￥N」同源不显名；词面取 TIER_FULL 单源（mkt 臂引
-        # _MKT_NOTE 单源，r302 P3-3——换词后与短注同词面，双构造点
         # 会让 summary 消歧后缀在下一次词面改版日不随动）
         if diff < 0:
             gap += (f"·{TIER_FULL['qual']}" if qual_hit
@@ -343,27 +329,9 @@ def dep_win_txt(dmin: str, dmax: str) -> str:
     return f"（{(_lo or '00:00')[:5]}–{_hi[:5]}）"
 
 
-# 强提醒失败警示行单源：三处手抄曾逐字耦合（主推两处追加 +
 # _storm 剥离），改一词必三处同步漏。词面 34/40 半角——旧「出手前请自查」
 # 恰满 40/40 零缓冲，基座任何变化即在手机引用行静默折行
-URGENT_FAIL_NOTE = "> ⚠️ 电话/弹窗提醒发送失败，请自查"
 
-_AT_TAIL_RE = re.compile(r"\n\n(@[^\n]*)$")
-
-
-def _append_before_at(desp: str, block: str) -> str:
-    """尾部 @ 段之前插入（审校 P3-4）：@ 段是「谁被点名」的触达
-    载体（atMobiles 高亮语义在最后一条消息段）——详情链接/失败注
-    追加其前，@ 恒为消息末行；无 @ 段尾部直拼（非达标轮路径零变形）。
-    ⏰ 防指纹尾行（发送端地板档，截断后恒落位）是 @ 段之后的唯一
-    合法越位者——尾部结构审计勿据「@ 非末行」立案。"""
-    m = _AT_TAIL_RE.search(desp or "")
-    block = (block or "").strip("\n")
-    if m:
-        return desp[:m.start()] + "\n\n" + block + m.group(0)
-    return (desp or "").rstrip("\n") + "\n\n" + block
-
-# 持续达标正文头（multi 主路径与遗留单航线路径同源消费）：词面曾两处
 # 裸字面量，语义统一后仍各持一份——改词面只改一处即再分叉
 _SUSTAIN_HEAD = "#### 🔔 持续达标（电话已提醒过）"
 
@@ -423,7 +391,6 @@ def xchan_phantom_idx(entries) -> set:
         return idx
     # 中位数只依赖「本行渠道」（pmin 恒定，与 v 无关）→ 按渠道缓存一次。
     # 原实现在行循环内逐行重建 sorted(...)：渠道数 ≤5 时单次不贵，但
-    # 调用方一旦退化（曲线侧曾写成列表推导条件表达式 → O(n²)），
     # 每秒被放大到数百万次 sorted（cProfile：7.9M 次、14s）。
     med_by_pl = {}
     for i, (v, pl) in enumerate(entries):
@@ -462,7 +429,7 @@ def _dw_raw(s: str) -> float:
 
 
 def _dw(s: str) -> int:
-    """钉钉手机端显示宽度（半角列）：CJK/全角/emoji/箭头记 2、其余记 1。
+    """消费端手机端显示宽度（半角列）：CJK/全角/emoji/箭头记 2、其余记 1。
     推送行宽自检用——单行 >20 全角（40 半角）窄屏必折行且断点不受控
     （「🟩 与其后文字被拆两行」实锤同源）。变体选择符零宽。
     ASCII 校准（推送审校 P2-2）：msyh16 实测数字 advance 9px、% 14px，
@@ -473,32 +440,14 @@ def _dw(s: str) -> int:
     return _m.ceil(_dw_raw(s))
 
 
-def _measure_title_bold_factor() -> float:
-    """#### 标题加粗 ASCII 膨胀因子实测（msyh16 基准，Pillow 同法）：
-    加粗字模对 ASCII advance 膨胀（实测纯数字串 1.111），CJK 方块字
-    两权重 advance 恒等不参与。字体缺席（非 Windows/精简环境）回退
-    1.12 保守档（≥ 实测值，宁可多降档勿放折行）。"""
-    try:
-        from PIL import ImageFont
-        _wd = os.environ.get("WINDIR") or r"C:\Windows"
-        reg = ImageFont.truetype(os.path.join(_wd, "Fonts", "msyh.ttc"), 16)
-        bold = ImageFont.truetype(
-            os.path.join(_wd, "Fonts", "msyhbd.ttc"), 16)
-        probe = "0123456789"
-        r = reg.getlength(probe)
-        if r > 0:
-            return min(1.15, max(1.05, bold.getlength(probe) / r))
-    except Exception:
-        pass
-    return 1.12
-
-
-_TITLE_BOLD_ASCII = _measure_title_bold_factor()
+# 标题加粗 ASCII 膨胀因子：加粗字模对 ASCII advance 膨胀（实测纯数字串 1.111），
+# CJK 方块字两权重恒等不参与；取不低于实测值的保守档。
+_TITLE_BOLD_ASCII = 1.12
 
 
 def _dw_bold(s: str) -> float:
     """#### 标题加粗投影宽（r295 P3-E/r296 案1 判例的「字模入模型」
-    收口形态）：标题在钉钉以加粗字模渲染，ASCII advance 按实测因子
+    收口形态）：标题在消费端以加粗字模渲染，ASCII advance 按实测因子
     膨胀、CJK/全角不膨胀——两路 #### 标题族（告警 _section_title/
     日报 _route_section_title）的降档判定用本投影直接对真实 40 预算
     判，不再经「模型 38=40 减 2 缓冲」一刀切代理（代理对纯 CJK 标题
@@ -566,12 +515,12 @@ def _bare_price_line(od: str, d_short: str, bit: str) -> str:
 
 
 def _disp_dw(s: str, bold: bool = False) -> int:
-    """渲染显示宽：markdown 链接 [t](u) 还原为纯文字 t（钉钉渲染只占
+    """渲染显示宽：markdown 链接 [t](u) 还原为纯文字 t（消费端渲染只占
     t 的宽，方括号/URL 均不显示）、加粗 ** 与行内码 ` 为零宽语法符，
     剥完再按 _dw 计列——**/[ ]/URL 残片计入宽度会系统性高估加粗链接行，
     KPI「差￥N（P%）」设计形态因虚估超宽恒降级。
 
-    bold=True：加粗行粗字模投影（E-P2-1）——加粗形态在钉钉以粗字模
+    bold=True：加粗行粗字模投影（E-P2-1）——加粗形态在推送客户端以粗字模
     渲染，ASCII advance 按实测因子膨胀（_TITLE_BOLD_ASCII，CJK/全角
     两权重恒等不膨胀）；旧模型剥 ** 后按常规字模计宽，恰卡 40/40 的
     加粗 KPI 行1 真实渲染 41.31 半角超红线（实发 663 条，手机折行
@@ -631,7 +580,6 @@ def _dedup_tie(rows: list) -> list:
             # 合规买到」=任一成员合规即真（同价时点哪家都一样，
             # _fmt_flight_line 同价×N 角标语义自认）——transferBaggage
             # 渠道差是成员间唯一实质差（arrTime/depTime/code/price 全
-            # 在合并键内恒同），首成员不合规≠组不合规（曾按池序首
             # 渠道单判：日报绿行/总表图/🔥 三处齐暗）。report 路径
             # _qual 在 dedup 前逐成员预打，此处 OR 聚合即收口；
             # alerter 路径 dedup 时 _qual 未打，仅在一侧已在场时写
@@ -749,7 +697,6 @@ def _trend_bits_str(hist) -> str:
             arrow = "↓" if pct < 0 else "↑"
             bits.append(f"{label} {arrow}{abs(pct):.0f}%")
     # 标签后单空格、段间 ｜ 直连（两段词面 ~20-24 半角在预算内；
-    # 钉钉超宽折行断点不受控的教训同源——不加衬垫防再增宽）
     return "｜".join(bits)
 
 
@@ -806,11 +753,11 @@ def sanitize_desp(text: str) -> str:
     """desp 出口字符消毒单源（八§1 尖括号全禁的构造端兜底）：
     `<`/`＜` 是 HTML 开标签源（markdown 层按标签解析吞掉后续文字，
     渠道自由文本字段 name/城市/经停若含将原样进 desp），剥除；
-    全角 `＞` 一并剥（家族一致性：左向剥右向不剥是半盲区，钉钉
+    全角 `＞` 一并剥（家族一致性：左向剥右向不剥是半盲区，消费端
     渲染器对全角尖括号行为不可实测——宁剥勿赌）；孤 `>` 是
     markdown 引用记号（构造端合法产出）保留——HTML 标签需 `<>`
     配对，左尖括号剥除后右尖括号恒为孤字符无害；U+2026「…」
-    在钉钉渲染实锤成「。。。。」一并剥除。PNG 侧光栅化无害不在
+    在部分客户端渲染成「。。。。」，一并剥除。PNG 侧光栅化无害不在
     此收口。
     词面备案（安全集补充登记，r268 推送审校连续第二轮建议落档）：
     en-dash U+2013「–」（dep_win「（06:00–22:00）」词面）生产真账
@@ -824,16 +771,6 @@ def sanitize_desp(text: str) -> str:
     for ch in ("<", "＜", "＞", "\u2026"):
         t = t.replace(ch, "")
     return t
-
-
-def _png_user_tag(user: str) -> str:
-    """总表 PNG 产物名的 user 段：多租户同 OD 时本地文件曾同名互覆
-    （邮件 cid 30 分钟门内反推直读会嵌到别家图）。空 user（单用户
-    默认部署）返空串文件名不变零回归；user 是配置自由文本，路径
-    分隔/非法字符剥除。反推链 _local_push_image 是通用 stem 还原
-    （URL 尾段 stem ↔ data/{stem}.png），产物名带段后消费端零改动。"""
-    tag = re.sub(r'[\\/:*?"<>|\s]+', "", str(user or ""))
-    return f"{tag}_" if tag else ""
 
 
 def _trunc_tokens(text: str, budget: float, sep: str = " ") -> str:
@@ -959,7 +896,6 @@ def _l2_fallbacks(l2_base: str, cross: str, d: str) -> list:
     return tiers
 
 
-# 渠道计数中文词（r289 P3-A 各渠道最低同价合并行用）：渠道维度无
 # 差异时合并单行零信息损失；1 不合并（单渠道行本就是全量信息）
 _CNT_CN = {2: "两", 3: "三", 4: "四", 5: "五", 6: "六", 7: "七"}
 
@@ -982,7 +918,6 @@ def _ops_fallbacks(n: str, pre: str = "> ⚠️ ") -> list:
     # 价签载荷族判别（c330 C2）：「拦截」注的值=被拦渠道￥价——推送
     # 池层数据别处不可重建，载荷优先于头段；「当轮无数据/标注缺失」
     # 族的值=渠道名单（控制台健康格可查），头段（航线+日期=对账起点，
-    # r265 定版「保头段」）优先。运维注词面本项目自产（告警链/日报
     # 链/测试三处同源），词面判别稳定
     _payload_first = "拦截" in head
     parts = rest.split("、")
@@ -990,17 +925,14 @@ def _ops_fallbacks(n: str, pre: str = "> ⚠️ ") -> list:
              + ("(截)" if k < len(parts) else "")
              for k in range(max(len(parts) - 1, 1), 0, -1)]
     if head and parts and parts[0]:
-        # 首渠道名让位档（校准 P2-2 补）：(截) 标记与首渠道名争预算时
         # 渠道名优先——「哪个渠道无数据」是对账起点，(截) 缺席由「渠道
         # 全量对账循控制台」备案语义兜底（本函数既有设计）
         tiers.append(pre + head + parts[0])
-    # 地板档按渲染宽预算截（字符数截对全 CJK 注曾 47 半角
     # 超宽——地板档必须恒达标，按最终渲染宽计量）；逐字宽走 _dw_raw
     # 浮点累计（ceil 后逐字累加把数字放大成 2，截断点提前烂尾）
     _budget = max(1.0, 40 - _disp_dw(pre) - _disp_dw("(截)"))
     if _payload_first and head and rest:
         # 载荷优先三段式（c330 C2）：事由段（head 末段「…拦截×N：」）
-        # 强制保——「这是拦截注」的语义不随降级丢（纯 rest 截曾产出
         # 「⚠️ 飞猪￥9900…(截)」读者不知何注）；rest 全量优先入预算，
         # 超预算时值侧头部逐字截（被拦价判据头部优先）；余量再往前
         # 按空格整段装日期等中段（切点不落段中产半截 token，卅一§2
@@ -1029,16 +961,14 @@ def _ops_fallbacks(n: str, pre: str = "> ⚠️ ") -> list:
             break
         _cut.append(_ch)
         _w += _cw
-    # 悬垂分隔符剥（审校 P3-1）：截点落在间隔号/顿号上产出
     # 「…标注缺失·(截)」读作未完列举——分隔符是并列连接件不是
-    # 信息；该注是「价低为何不弹窗」的唯一解释位，语义净度优先。
+    # 信息；该注是「价低为何不强提醒」的唯一解释位，语义净度优先。
     # 冒号不剥：冒号形态 head 尾冒号是「前缀终结符」（「拦截×3：」
     # 后接渠道清单），剥掉读作未完数字
     _out = "".join(_cut).rstrip("·、．,，;； ")
     return tiers + [pre + _out + "(截)"]
 
 
-# 携程登录指引第二行（推送审校 P2-3：旧长词面 43 半角是拆段后仍
 # 唯一没走守卫的裸行）——词面收模块常量（调用点内联字面是守卫失效
 # 温床），34 半角恒达标
 _CTIP_LOGIN_NOTE = "（持续无数据请运行 --login ctrip）"
@@ -1091,7 +1021,7 @@ def _storm_title(n: int, total: int, title: str) -> str:
 
 
 def _storm_desp(n: int, total: int, desp: str) -> str:
-    """风暴连推正文：首行带序号标记（钉钉聊天窗口不显示标题——重发
+    """风暴连推正文：首行带序号标记（推送列表里标题不外显——重发
     标记只进标题=用户不可见位，须落正文首行；词面与 _storm_title 同
     语言）。模块级纯函数：tests 真执行级。"""
     return f"📞 达标提醒 {n}/{total}\n\n{desp}"
@@ -1118,18 +1048,11 @@ class Alerter:
         "qunar": "去哪儿", "fliggy": "飞猪", "ctrip": "携程",
         "tongcheng": "同程", "tuniu": "途牛",
     }
-    # **只用于显示**的补充名字表：App 渠道的中文名。
-    # 不能直接塞进上面的 PLATFORM_CN——那张表是「默认渠道全集」的来源
-    # （`self.platforms = list(PLATFORM_CN)`），加进去会让没启用 App 渠道
-    # 的用户每轮都被记「智行 App 当轮无数据」的缺勤告警。
-    PLATFORM_CN_EXTRA = {"app_zhixing": "智行 App", "app_qunar": "去哪儿 App",
-                         "app_fliggy": "飞猪 App",
-                         "app_ctrip": "携程 App", "app_tongcheng": "同程 App"}
 
     @classmethod
     def plat_cn(cls, p: str) -> str:
         """渠道 id → 显示名；未知渠道原样返回。"""
-        return cls.PLATFORM_CN.get(p) or cls.PLATFORM_CN_EXTRA.get(p) or p
+        return cls.PLATFORM_CN.get(p) or p
     # 渠道×域结构性零供给面（渠道调研全库史实证）：国际面无供给的
     # 渠道——运维对账注缺勤判定豁免（国际航线段逐轮判缺勤会把真
     # 缺勤信号稀释成恒真噪音；never-supplied 特征非断链）。渠道国际
@@ -1142,56 +1065,38 @@ class Alerter:
 
     def __init__(self, logger: logging.Logger, notifier=None, storage=None,
                  push_drop_min: float = 30, push_rise_min: float = 50,
-                 digest: bool = False, at_mobile: str = "",
+                 digest: bool = False,
                  storm_repeat: int = 3, user: str = "",
-                 platforms: list = None, urgent_notifier=None,
+                 platforms: list = None,
                  quiet_start: str = "", quiet_end: str = "",
-                 base_url: str = "", image_host: dict = None,
-                 heartbeat_style: str = "slim"):
+                 base_url: str = ""):
         """
         notifier: 推送器（None 表示不推送）
         storage: 用于读写 alert_state（去抖）
         push_drop_min: 触发"再次推送"的最小降幅(￥)
         push_rise_min: 触发"再次推送"的最小涨幅(￥)
         digest: 每轮推送直飞/中转 TOP3 行情报告（达标时警报式高亮）
-        at_mobile: 达标强提醒时 @ 的手机号（钉钉 atMobiles）
         storm_repeat: 达标风暴推送条数（1=关闭；默认 3=即时+1min+3min；
         取值域 1-5，5=即时+1/3/5/8min 四重推，与 webui 配置域一致）
         user: 多租户用户名（去抖状态按用户隔离）
         platforms: 该用户启用的平台（用于"本轮无数据渠道"提示）
-        urgent_notifier: 达标专用强提醒通道（ntfy 等；心跳不触发，避免每轮吵）
         quiet_start/end: 免打扰时段 HH:MM（支持跨零点，如 23:00–07:00）：
-                         时段内省略行情心跳、风暴连推与电话/短信；
-                         达标主推与 ntfy 照发（出手警报不被吞）
+                         时段内省略行情心跳、风暴连推与强提醒；
+                         达标主推照发（出手警报不被吞）
         """
         self.logger = logger
         self.notifier = notifier
-        self.urgent_notifier = urgent_notifier
         self.storage = storage
         self.push_drop_min = push_drop_min
         self.push_rise_min = push_rise_min
         self.digest = digest
-        self.at_mobile = (at_mobile or "").strip()
-        self.storm_repeat = max(1, min(5, int(storm_repeat)))   # 上限 5=webui 声明域（max(1) 曾只钳下限，8 实发 5 而标题写 n/8）
+        self.storm_repeat = max(1, min(5, int(storm_repeat)))
         self.user = (user or "").strip()
         self.platforms = list(platforms) if platforms else list(self.PLATFORM_CN)
         self.quiet_start = (quiet_start or "").strip()
         self.quiet_end = (quiet_end or "").strip()
-        # 本机控制台基址（http://127.0.0.1:端口）——Windows 弹窗点击直达单条详情页
+        # 本机控制台基址（http://127.0.0.1:端口）——点通知直达单条详情页
         self.base_url = (base_url or "").rstrip("/")
-        # 未达标心跳正文形态（三态可配置，默认 slim=推荐）：
-        # slim=轻量摘要（防钉钉正文模糊查重，状态真 ok）；full=全量
-        # 图文（超判重阈值，应答恒 -1 但照常投递，选此档即接受假失败
-        # 状态）；auto=全量优先+钉钉连败 ≥3 自动降轻量（健壮形态，
-        # 最后能完全成功）。未知值落 slim（安全默认）
-        self.heartbeat_style = (heartbeat_style or "slim").strip().lower()
-        # 图床配置（用户级 notifier.image_host，main.py 注入）——
-        # 推送表格图走 report.upload_chart 统一入口，provider 可切
-        # smms；上传失败返回 None 交图挂文本兜底（显示端不可达的
-        # 死链床不入降级链）
-        self.image_host = image_host or {}
-        # 本轮走势图 URL（{(from,to,date): url}，main.job 每轮填充，推送时附带）
-        self.round_charts = {}
 
     def _in_quiet(self, now=None) -> bool:
         """免打扰窗口判定（支持跨零点；未配置/解析失败一律 False）。
@@ -1226,7 +1131,7 @@ class Alerter:
     def check_multi(self, routes_prices: list):
         """一轮一消息：聚合该用户本轮全部航线后推送一条。
 
-        连续多条结构雷同的消息在钉钉流里无法辨识方向/日期——
+        连续多条结构雷同的消息在消费端流里无法辨识方向/日期——
         每航线一个小节（方向+日期标题），明细合并一张总表。"""
         if not routes_prices:
             return
@@ -1311,7 +1216,6 @@ class Alerter:
         for p in prices:
             # 裸价行（渠道半截响应：有价无明细）不参与阈值判定——qunar
             # 已「无明细拒落价」，这里再挡一层：「没抓到」与「没票」
-            # 必须区分，残值价曾触发推送并污染去抖基准
             if not p.extra:
                 continue
             by_date.setdefault(p.depart_date, []).append(p)
@@ -1408,7 +1312,6 @@ class Alerter:
                 str(cfg.get("airlines") or "").replace("，", ",").split(",")
                 if s.strip()]
         # `!` 前缀=排除表（命中即剔），与白名单独立判定：先排除后白名单
-        # （r341 用户令「更多智能筛选项」：只想剔某几家时不被迫列全白名单）
         ban = [s2[1:].strip() for s2 in want if s2.startswith("!") and s2[1:].strip()]
         want = [s2 for s2 in want if not s2.startswith("!")]
         # 分档模式（alert_direct_bag>0）下 min_baggage 不再当过滤器：
@@ -1434,7 +1337,6 @@ class Alerter:
                     continue
             if cfg.get("no_lcc") and f.get("lcc"):
                 continue
-            # 排除经停/共享（r342）：只按明确标注剔除——字段缺席
             # ≠ 该属性（与 no_lcc 同律 fail-open，防低覆盖渠道整列误杀）
             if cfg.get("exclude_stop") and f.get("stop"):
                 continue
@@ -1454,14 +1356,12 @@ class Alerter:
                 ps = str(f.get("planeSize") or "")
                 if ps and "大型机" not in ps:
                     continue
-                # 二段非大型=全程非大型（r339a：中转行仅首段判时
                 # widebody 门对该行判真只因首段）；planeSize2 缺席
                 # 不剔防渠道覆盖差整渠道误杀，与 planeSize 同律
                 ps2 = str(f.get("planeSize2") or "")
                 if ps2 and "大型机" not in ps2:
                     continue
             if pmax:
-                # 价格上限（r341）：只盯 ≤ 上限的班次；票价不可解析
                 # 的行保留（fail-open——票价是行主体，缺席剔除会整
                 # 渠道误杀，与 min_baggage fail-close 异律已注明）
                 pv = f.get("price")
@@ -1471,20 +1371,17 @@ class Alerter:
                 except (TypeError, ValueError):
                     pass
             if cfg.get("no_cross") and int(f.get("crossDayN") or 0) > 0:
-                # 排除跨天（r341）：crossDayN 由 normalize 恒落键
                 # （缺席=0），全渠道普适
                 continue
             amin = str(cfg.get("arr_time_min") or "").strip()
             amax = str(cfg.get("arr_time_max") or "").strip()
             if amin or amax:
-                # 到达时段窗（r341）：与出发窗同构（_dep_in_window
                 # 同族），红眼落地嫌弃用；arrTime 缺席的行保留
                 # （与 widebody 同律：到达窗对薄行无从判定不误杀）
                 at = str(f.get("arrTime") or "")
                 if at and ":" in at and not Alerter._hhmm_in_win(at, amin, amax):
                     continue
             if mdh:
-                # 最长飞行总时长（r339j 新智能筛选，OTA「时长 ≤ N」
                 # 范式）：totalDuration 含中转全程；不可解析的行按
                 # 不满足（min_baggage fail-close 同律——时长是筛选
                 # 目标本体，缺席放行会让门对薄行恒真形同虚设）
@@ -1531,7 +1428,6 @@ class Alerter:
             return True  # 无时长可校验，放行（真实时刻字段本身可信）
         # 国际行时区校正（R45）：钟面时差=时区差污染朴素数学——
         # SHA→NRT dep 02:20(CST) arr 06:20(JST) 时长「3小时」真值，
-        # 朴素和 05:20 对 06:20 误判 60 分钟差拒杀。校验方向与
         # flightnorm 相反：dep + 真实时长 + (tz_arr − tz_dep) = 预测
         # 到达钟面
         _tzd = 0
@@ -1646,7 +1542,6 @@ class Alerter:
                             g["_platform"] = p
                             g["_stale_h"] = round(age, 1)
                             # 补位行同样过 normalize：主路径
-                            # 逐行 _fnorm，补位行曾裸进——layoverM/layoverT/
                             # stopover/transferBaggage 兜底全缺，明细表
                             # 补位行的停留/经停/直挂徽标必空
                             _fnorm(g, date)
@@ -1657,7 +1552,6 @@ class Alerter:
                 self.logger.warning("近期明细补位失败: %s", e)
 
             # 日历/薄行不得进入推送分类池：无时刻=渠道日历最低价，
-            # 既不是直飞也不是中转让；历史曾按「无 transCity」落直飞
             # 并直接触发 ￥719 真达标推送。曲线/检索台早已排除，推送
             # 池是最后缺口。补位池同样过滤（旧轮日历行不能借补位复活）。
             _n_cal = sum(1 for f in flights if _is_calendar_row(f))
@@ -1739,7 +1633,6 @@ class Alerter:
             # 行级守卫同判据同函数）——分类池的锚是「其他渠道同类最低
             # 中位」，双渠道同轮毒价互抬锚可穿透：中转池锚供给方少时
             # 两毒价互相进 others 压住中位、双双逃过比率线直通达标
-            # 推送（实锤轮毒价对在分类池面对的 others 中位 1647.5、
             # 0.5×=823；进混合池后健康锚供给变宽——直飞行价进池把
             # 中位抬过 2241——1100 越过 1120 线被拦）。分类池拦「单
             # 渠道毒」，混合池拦「低价渠道对互抬」；全史 60 天 18 万
@@ -1780,7 +1673,6 @@ class Alerter:
             # 达标判定只认当轮实时数据（_stale_h 为近期补位，仅作展示）
             fresh_d = [f for f in directs if not f.get("_stale_h")]
             fresh_t = [f for f in ok_transfers if not f.get("_stale_h")]
-            # 达标口径最优：按 _qual_price 取最小——按页面价取最低曾让
             # 高页面价但达标口径更优的行被遮蔽（页面最低行税垫/口径修正
             # 后超线，次低行真达标却永不参判，达标漏报）
             best_direct = (min(fresh_d, key=_qual_price)
@@ -1797,12 +1689,10 @@ class Alerter:
             best_transfer = (min(fresh_t, key=_qual_price)
                              if fresh_t else None)
             # 行情口径最优（不限直挂）：KPI 展示/建议行差值基——与达标链
-            # 同治先认当轮：6h 补位旧价曾无标注进 KPI 差值，
             # 渠道瞬断时「距线N%」实为数小时前旧价的差值；全 stale 才
             # 回落补位行（表格/明细行的补位行均带「·Nh前」角标）。
             # mkt 池先过 _dedup_tie：同价同班合并行携 _tie_rows 快照，
             # KPI/summary 的组 OR 判定（_tie_any_ok）才有成员域可查
-            # （P1-1 五处口径收齐的取数侧）
             mkt_pool = _dedup_tie(top_transfers)
             fresh_mt = [f for f in mkt_pool if not f.get("_stale_h")]
             best_transfer_mkt = (
@@ -1817,7 +1707,6 @@ class Alerter:
                     route.from_name, route.to_name, date, best_direct["price"],
                     best_direct["name"], best_direct["depTime"],
                     best_direct["arrTime"],
-                    # .get 形态（键可缺席双源：r241 爬虫侧无值不落 +
                     # normalize 缺起降时刻的早退路径不写 crossDayDesc；
                     # 键在场时输出逐字节不变）
                     f" {best_direct.get('crossDayDesc') or ''}"
@@ -1825,8 +1714,7 @@ class Alerter:
             if transfers:
                 if best_transfer is not None:
                     # 注意措辞：这是「当前最低中转价」不是「已达标」——
-                    # 是否达标由 _collect_hits 对阈值另行判定（曾误导用户
-                    # 以为达标了没弹窗）
+                    # 以为达标了没强提醒）
                     self.logger.info(
                         "[中转最低] %s->%s %s 最低 ￥%d（%s 经%s %s-%s%s）",
                         route.from_name, route.to_name, date,
@@ -1846,7 +1734,6 @@ class Alerter:
 
             # 各平台全线最低（含中转，不筛）——行级混合池守卫先行
             # （与 webui _state 行级守卫同判据同输入）：毒渠道轮最低
-            # （10-04 实锤 qunar 1034）曾直出图挂兜底「各渠道最低」
             # 文本行。渠道行价被拦时回落该渠道剔毒明细的最低——渠道
             # 仍有可信行情，不整渠道从行情面消失
             _dprices = [p for p in prices if p.depart_date == date]
@@ -1870,16 +1757,13 @@ class Alerter:
 
             # 各渠道各自最低 3 条（行情口径池：直飞全量 + 中转仅留
             # 满足到达/衔接约束的，不限直挂——与同图 TOP5、日报组尾
-            # 同池同口径；曾吃达标口径 ok_transfers，直挂筛选滤掉的
             # 中转低价被组尾直飞高价遮蔽，同图两数并存无解释）
             by_plat = {}
             for f in directs + top_transfers:
                 by_plat.setdefault(f.get("_platform", "?"), []).append(f)
-            # 哨位备案（r324 观测 C2）：sorted 稳定排序下同价并列行的
             # 展示序随池内插入序（进程哈希种子）漂移——集合内容恒定，
             # 纯展示序非缺陷；读者需要跨轮稳定序时加 (price, depTime)
             # 二级键定序，勿按「序变了」立案。
-            # 哨位备案（r324 观测 C1）：组尾/TOP5 池不做好鲜度前置分选
             # （与 KPI 行情池「先认当轮、全 stale 才回落补位」不同构），
             # 补位行无「·Nh前」角标直入组尾——样本实测同价同班零信息
             # 损失；立案条件=补位行在组尾呈现「价异」（与 KPI 最低价
@@ -1999,7 +1883,6 @@ class Alerter:
     @staticmethod
     def _delta_txt(deltas: dict, tag: str) -> str:
         dv = deltas.get(tag)
-        # ￥1-9 的轮间抖动是渠道重摇噪音（线上实锤「较上轮 ↑￥1」），
         # 不值得占一行行宽；±10 元起报
         if not dv or abs(dv) < 10:
             return ""
@@ -2050,9 +1933,7 @@ class Alerter:
             return ""
         price, th, label, mkt, mkt_plat = min(
             cands, key=lambda c: abs(c[1] - c[0]) / max(c[1], 1))
-        # 不带 emoji：调用处统一加 💡 前缀（曾出现 💡🧘 双 emoji 连排）。
         # 不说「破线」：图例 🟩破线=行情破线未必达标，此处是达标口径
-        # （_qual_price），同词两义曾让用户误读（措辞收口）。
         # 短式定版：常见形态本就 41-48 半角、_fit_line 末档
         # 兜底形同虚设——建议行恰是折行断点最不可控的行，改 25-30 半角
         # 短式（含调用处 "> 💡 " 前缀仍 ≤20 全角）
@@ -2060,7 +1941,6 @@ class Alerter:
             # 「真达标」词面（与恰达线分支/四档图例同字——
             # 旧「达标」是 正名的漏网）；「低￥N」走 gap_txt 单源；
             # label 与档位词间空格分隔防「直飞真达标」粘连连读
-            # （r273 审校收口：行情破线/恰线/擦边三分支漏网同律，
             # 全分支统一「label 档词」贴法）
             return (f"{label} {TIER_FULL['qual']} "
                     f"{gap_txt(price, th, True)}，建议出手")
@@ -2068,13 +1948,11 @@ class Alerter:
             # 恰达线：旧词「达标 低￥0」（差额词手拼旁路，收口）
             return f"{label} {TIER_FULL['qual']}，建议出手"
         gap = (mkt - th) / th
-        # 税前注仅垫税启用且行情行是飞猪（收口：曾按「两价不等」
         # 判——中转档行情最优与达标最优常是两个航班，注的实为航班差非
         # 税差，误导）；
         tax_pad = ("（税前价）" if FLIGGY_TAX_PAD > 0
                    and mkt_plat == "fliggy" else "")
         # 蹲守档与行情同基（定律，补完实现另一半）：
-        # 判定用行情价、金额曾是达标口径价——同消息 KPI 行1「低￥10」
         # 与建议行「差￥50」两数互斥。差额词走 gap_txt 单源（行情口径
         # qual_hit=False：恰达线出「行情破线」不与 🟩 图例互斥）
         if gap < 0:
@@ -2102,8 +1980,8 @@ class Alerter:
                           / max(route.alert_transfer, 1))
         return min(ratios) if ratios else None
 
-    def _phone_should_ring(self, hit) -> bool:
-        """电话去抖：首拨必响；同键 2 小时内不重拨，除非再降 ≥￥50。"""
+    def _hit_is_new(self, hit) -> bool:
+        """电话去抖：首拨必响；同键 2 小时内不重推，除非再降 ≥￥50。"""
         route, s, kind, f, _th = hit
         key = (f"{self.user}|phone|{route.from_code}-{route.to_code}-"
                f"{s['date']}-{kind}")
@@ -2134,26 +2012,24 @@ class Alerter:
 
     def _launch_public(self) -> bool:
         """base_url 是否公网可点：127.0.0.1/localhost/::1 回环仅本机
-        Windows 弹窗 launch 用——钉钉 desp 不追加「📲 完整详情」链接
+        Bark launch 用——正文不追加「📲 完整详情」链接
         （手机点回环地址必死链）。判定单源收编 core.notifier
-        （webui 测试邮件同挂防回潮）。"""
+        （控制台推送预览器同挂防回潮）。"""
         from core.notifier import launch_is_public
         return launch_is_public(self.base_url)
 
     def _archive_notify(self, title: str, desp: str) -> str:
         """达标详情存档 → /notify/{nid} 直达链接（无 base_url 返回空）。
 
-        Windows 弹窗与钉钉「完整详情」共用同一份单条详情页——
+        推送通知与控制台「完整详情」共用同一份单条详情页——
         轻页非控制台，点击即看全量信息。只保留最近 20 份。"""
         if not self.base_url:
             return ""
         try:
             import json as _json
             import os as _os
-            # uuid 尾巴：多用户同秒归档时 nid 相同曾互相覆盖（后写删前写）。
             # 全大写：webui /notify 侧净化正则当时是
             # [^A-Z0-9]（已放宽 [^A-Za-z0-9] 双保险），hex 小写
-            # 字母曾被剥掉——约 94% 的 nid 落点 404（弹窗/ntfy/钉钉
             # 「完整详情」三条出口大面积死链，测试用全大写样例恰掩蔽）
             nid = ("N" + datetime.now().strftime("%Y%m%d%H%M%S")
                    + uuid.uuid4().hex[:6].upper())
@@ -2174,93 +2050,14 @@ class Alerter:
             self.logger.warning("[详情存档] 失败: %s", e)
             return ""
 
-    def _send_urgent(self, title: str, desp: str, hits: list,
-                     launch: str = "") -> bool:
-        """达标强提醒分发：阿里云电话/短信用极简精确文案（语音播报友好），
-        Windows 右下角弹窗带 launch 直达单条详情页，ntfy 等用完整消息。
-        仅达标调用——未达标轮次不会进来。免打扰时段电话/短信抑制。
-        返回全部通道是否成功—— 实锤：通道挂了只留一行 WARNING
-        （WinToast 先成功掩盖电话哑弹两天无人察觉），失败必须浮出水面
-        到钉钉主推（告警系统自身的故障要能被看见）。"""
-        if not hits:
-            return True
-        quiet = self._in_quiet()
-        all_ok = True
-        for un in (self.urgent_notifier or []):
-            try:
-                from core.notifier import (AliyunAlertNotifier,
-                                           WindowsToastNotifier)
-                if isinstance(un, AliyunAlertNotifier):
-                    if quiet:
-                        self.logger.info("[静默] %s–%s 免打扰时段，"
-                                         "电话/短信提醒抑制（ntfy 照发）",
-                                         self.quiet_start, self.quiet_end)
-                        continue
-                    r0, s0, k0, f0, th0 = hits[0]
-                    # 电话/短信词面同律构造端消毒（r242 审校 Minor-3）：
-                    # name/transCity 是渠道自由文本，TTS 词面读出尖括号
-                    # 形态不可接受；route 配置名同理
-                    ay_title = sanitize_desp(
-                        f"机票达标 {r0.from_name}到{r0.to_name}"
-                        f" {s0['date'][5:].replace('-', '月')}日"
-                        f" {k0}价{f0['price']:.0f}")
-                    # 电话价=展示价、判定线=达标口径线：飞猪命中时展示
-                    # 价为税前，可支付差额被夸大 ￥100——「已低于」注
-                    # 「税前」与钉钉 hits 行同词（口径收口）
-                    _ay_tax = ("税前" if FLIGGY_TAX_PAD > 0
-                               and f0.get("_platform") == "fliggy" else "")
-                    ay_msg = sanitize_desp(
-                        f"{f0.get('name', '')} {f0['depTime']}起飞"
-                        f" 到{f0['arrTime']}"
-                        f"{' 经' + f0['transCity'] if f0.get('transCity') else ''}"
-                        f" 已低于{th0:.0f}元{_ay_tax} 立即下单")
-                    all_ok = un.send(ay_title, ay_msg) and all_ok
-                elif isinstance(un, WindowsToastNotifier):
-                    all_ok = bool(un.send(title, desp, launch=launch)) \
-                        and all_ok
-                else:
-                    # ntfy click 跳转仅公网可达时携带：回环
-                    # base_url（默认 127.0.0.1）在手机上点开必死——钉钉
-                    # desp 侧早有 _launch_public 守卫，ntfy 侧对齐；本机
-                    # WinToast 点回环合法不受影响
-                    all_ok = bool(un.send(
-                        title, desp,
-                        launch=(launch if self._launch_public() else ""))) \
-                        and all_ok
-            except Exception as e:
-                self.logger.warning("[强提醒] 发送异常: %s", e)
-                all_ok = False
-        # 分发落账（备2）：钉钉主推单发有 push_history，电话/弹窗/ntfy
-        # 三通道曾不入账——控制台「推送记录」对强提醒失明，失败可见性
-        # 只剩 desp 内警示行（依赖钉钉通道本身活着）
-        try:
-            from core.notifier import _append_push_history
-            _append_push_history(title, desp, all_ok, ch="urgent")
-        except Exception:
-            pass
-        return all_ok
 
-    def _hb_slim(self) -> bool:
-        """未达标心跳正文形态判定（三态单源，_digest_payload 消费）：
-        slim=轻量摘要（默认推荐，防钉钉正文模糊查重）；full=全量图文
-        （超判重阈值，应答恒 -1 但照投递）；auto=全量优先、钉钉连败
-        ≥3（判重实锤）自动降轻量——健壮形态最后能完全成功。非钉钉
-        通道（无 _fail_streak 属性）auto 恒全量（无指纹问题）。未知
-        配置值落 slim（安全默认，__init__ 已归一）。"""
-        style = self.heartbeat_style
-        if style == "full":
-            return False
-        if style == "auto":
-            n = getattr(self.notifier, "_fail_streak", 0) or 0
-            return n >= 3   # 前期全量（观感完整），判重实锤后降轻量
-        return True   # slim 与未知值：安全默认
 
     def _heartbeat_gate(self) -> bool:
         """未达标心跳退避闸：文本通道连败
         ≥6 轮后跳过心跳、每 4 轮放行一次探测（退避语义见
         notifier._HeartbeatBackoff）。达标轮与回落出线轮由调用方的
         hits/_prev_hit 条件结构性排除——必达不可吞；无 heartbeat_allow
-        属性的通道（ntfy/弹窗）恒放行。"""
+        属性的通道（强提醒通道）恒放行。"""
         allow = getattr(self.notifier, "heartbeat_allow", None)
         if allow and not allow():
             self.logger.warning(
@@ -2295,7 +2092,6 @@ class Alerter:
         from core.intl import is_intl_route as _iir
         for route, sections in rs_list:
             # 国际段豁免零供给面渠道（对账注恒真噪音根治，推送审校
-            # P2-1）：国内域与国际面有供给的渠道不豁免。getattr 容错
             # 轻 stub route（_route_short 消费面只有名字形态——缺码
             # 判国内档不豁免，保守：真国际航线走 Route 必有码）
             _intl = _iir(getattr(route, "from_code", "") or "",
@@ -2318,7 +2114,6 @@ class Alerter:
             for s_bg in secs_bg:
                 t_bg = s_bg.get("top_transfer") or []
                 # 组感知：dedup 合并行任一成员（本体或 _tie_rows 快照）
-                # 有标注即不算缺——头成员单判曾与组 OR 达标判定同屏矛盾
                 if t_bg and not any(_tie_grp_flagged(f) for f in t_bg):
                     notes.append(
                         f"{self._route_short(route_bg)} "
@@ -2345,21 +2140,16 @@ class Alerter:
         return notes
 
     def _digest_payload(self, rs_list: list, fresh: bool = True,
-                        with_tables: bool = True, fell: bool = False,
-                        no_data: list = None, with_charts: bool = True,
+                        fell: bool = False, no_data: list = None,
                         slim: bool = True) -> dict:
-        """纯构建聚合推送文案：不发送、不拨号、不写去抖状态。
+        """纯构建聚合推送文案：不发送、不写去抖状态。
 
         fresh=False → 持续达标标题（🔔 而非 🚨）；
         fell=True → 上一推送轮有达标、本轮转无达标：标题/正文给
         「↩️ 回落出线」显式语义（禁静默变 ❌——用户无从知何时失效）；
-        with_tables=False → 跳过明细总表图床上传（控制台推送预览器用，
         本地渲染近似效果，不打外部网络）；
-        with_charts=False → 整段跳过走势图块（预览器无本轮图 URL，
-        走势分支曾恒出「⚠️ 走势图…」假警告误导用户）；
         no_data → 配置了但本轮全渠道零条的航线（desp 补对账行）。"""
         # 行程时间序展示：去程日期在前返程在后。上游查询队列按
-        # (from,to,date) 字典序排列（HAK<SHA），返程「海→上」曾整体
         # 排到去程前——标题「另监控」清单与正文小节序同染（用户实报
         # 「应该优先展示去程」）。锚位语义不动（差值最小/达标置顶仍
         # 打头），只回归展示序；单源在纯构建入口，预览器同吃。
@@ -2377,8 +2167,6 @@ class Alerter:
 
         if hits:
             r0, s0, k0, f0, _ = hits[0]
-            # 「·」分隔（推送审校 P1-2）：「达标！」分支有！
-            # 天然分隔，「持续达标」曾直拼航线缩写读成「持续达标上→乌」
             # （push_history 实发），标题扫读第一眼歧义
             prefix = "🚨 达标！" if fresh else "🔔 持续达标·"
             rest = _summary_excl(r0, s0["date"])
@@ -2400,7 +2188,6 @@ class Alerter:
                             gap = best["price"] - th
                             if gap > 0 and (anchor_gap is None
                                             or gap < anchor_gap[0]):
-                                # 差额词单源：标题差额词曾第三份
                                 # 手抄，改词必漏——随选中锚一并带 gap_txt 词
                                 anchor_gap = (gap, route, s, kind,
                                               gap_txt(best["price"], th, False))
@@ -2416,8 +2203,6 @@ class Alerter:
         else:
             # 未达标锚点：全线最接近阈值的一项（扫读一眼知道还差多少）
             anchor = None
-            # 行情破线锚（审校 P2-1）：价已破线（≤线）却未达标（直挂
-            # 等约束未过）的独占轮，两「差￥」分支全跳过曾塌缩为
             # 「❌ 全部未达标｜清单」——「其实已低过线」只存在于正文
             # KPI。无超线锚时挂 |gap| 最大的破线锚（价最低=最有希望），
             # 词面走 gap_txt 单源（低￥N/恰线=行情破线）；超线锚优先
@@ -2442,8 +2227,6 @@ class Alerter:
                             elif gap <= 0 and (anchor_break is None
                                                or abs(gap) > anchor_break[0]):
                                 # 首元素存 |gap|：选择比较是「|gap| 最大」，
-                                # 存原始负 gap 曾让比较恒真退化为
-                                # 「最后扫到的赢」（审查 P1-1）
                                 anchor_break = (
                                     abs(gap), route, s, kind,
                                     gap_txt(best["price"], th, False))
@@ -2458,14 +2241,11 @@ class Alerter:
             else:
                 title = f"❌ 全部未达标｜{' · '.join(_summary_excl())}"
 
-        # 标题 60 半角是钉钉/ServerChan 硬截断上限（notifier [:60] 静默
+        # 标题 60 半角是消费端/强提醒通道 硬截断上限（notifier [:60] 静默
         # 丢尾，push_history 62 字符实发截断实证）——超限时「另监控」
         # 段整段降级：锚点信息保全优先于多航线清单（三航线三日期
-        # 形态下曾批量触发截断丢锚）
         if len(title) > 60 and "｜另监控 " in title:
             title = title.split("｜另监控 ")[0]
-        # 锚点缺席分支（全清单直拼）超限逐条丢尾条（审校 P2-1）：
-        # 钉钉 [:60] 字符静默截的切点曾落在条目中间（「…重→西 10/05」
         # 半条）；条目完整性优先于清单全量（全量可循控制台正文），
         # 状态前缀「❌ 全部未达标」为地板档恒落位
         while len(title) > 60 and " · " in title:
@@ -2473,7 +2253,6 @@ class Alerter:
 
         # 达标航线小节置顶（多航线时先看最该看的）；同航线多日期时
         # 达标日期同置前（组内稳定排序，日期序不破坏）——标题锚达标
-        # 日期而未达标日期小节占首屏曾拉长决策动线
         hit_routes = {id(r) for r, _s, _k, _f, _th in hits}
         hit_secs = {id(s) for _r, s, _k, _f, _th in hits}
         ordered = [
@@ -2484,12 +2263,10 @@ class Alerter:
 
         # 计数语义：rs_list 每航线一条（sections 每日期一条），按「航线对」
         # 去重才是用户心里的「几条航线」；日期数多于航线数时如实标注
-        # （乌→上双日期曾显示「2 条航线」，实为 1 条航线 2 个日期）
         n_r = len({(r.from_code, r.to_code) for r, _s in rs_list})
         n_d = sum(len(s) for _r, s in rs_list)
         date_bit = f" {n_d} 个日期" if n_d > n_r else ""
-        # 标题用 ####（接近正文字号）：# 级在钉钉渲染成大标题，推送里
-        # 喧宾夺主（用户实锤「字体太大」）；持续达标轮电话已提醒过、
+        # 标题用 ####（接近正文字号）：# 级在消费端渲染成大标题，推送里
         # 已去抖静默——正文头同步降档 🔔，文档位与触达强度一致
         if hits:
             desp = ("#### 🚨 已达标——可出手\n\n" if fresh
@@ -2498,50 +2275,42 @@ class Alerter:
             desp = "#### ↩️ 已回落出线（本轮无达标班次）\n\n"
         else:
             desp = f"#### ❌ {n_r} 条航线{date_bit}全部未达标\n\n"
-        # 头部一行（手机引用行 ~20 全角字符宽，超宽钉钉会折行且断点
+        # 头部一行（手机引用行 ~20 全角字符宽，超宽消费端会折行且断点
         # 不受控——实测「🟩 与其后文字被拆两行」）：短格式时刻（HH:MM）
         # + 半角空格分隔。日期不进图例（标题/小节已有）——带 M/D 时
-        # 数学上放不下（push_history 实锤「图例从未渲染过 🎯」）；
         # 🎯 置基座，超宽从最次要段开始逐段丢；档序与点位判定梯度
         # 同向：🎯真达标→🟩破线→🟨擦边；超线是默认态不占语义点
         # （🟦 文本点已撤——满屏蓝=噪音，差额数字自表达）；
-        # 钉钉 PC 不认单 \n，引用块独立成段
-        # 钉钉 PC 不认单 \n，引用块独立成段（图例行见 _legend_line）
-        # 图例行未达标轮省略（r318 防指纹小型化）：总表 PNG 内自含
+        # 消费端不认单 \n，引用块独立成段
+        # 消费端不认单 \n，引用块独立成段（图例行见 _legend_line）
         # 图例，文本图例行是逐轮恒定正文的一部分——恒定绝对量压到
-        # 钉钉模糊查重阈值之下（见小节循环处同批注释）
+        # 消费端模糊查重阈值之下（见小节循环处同批注释）
         if hits or fell:
             desp += self._legend_line() + "\n\n"
 
         # 各航线小节：方向+日期小标题 + KPI 行 + 仪表 + 该航线走势图
-        # （小节间不加 `---`：钉钉 markdown 子集无 hr，会直出三个横线
+        # （小节间不加 `---`：推送 markdown 子集无 hr，会直出三个横线
         # 字符——#### 小节标题自身就是分节结构）
-        # 推送审校：小节先收集后按字节预算组装——钉钉 18000B
-        # 硬限截断保头部，曾把尾部明细总表段（比价唯一载体）与
+        # 推送审校：小节先收集后按字节预算组装——推送 18000B
         # @手机号段结构性切掉；预算内原样、超限后非达标航线整节降为
         # 📍 mini 行（价格/差额/链接核心判据保留）。纯构建端降级，
         # 无任何重发/重试语义（终局裁决不动）
         sec_parts = []
         for route, sections in ordered:
-            # 调用契约防御（r286 P3-3）：空节 (route, []) 在小节标题
             # ds_all[0] 处 IndexError 整轮崩——生产两入口以 if secs 挡住
             # （契约在调用点纪律），此处 continue 防新消费点（重放工具
             # 等）传空节整轮推送蒸发
             if not sections:
                 continue
-            # r318 防指纹小型化：未达标心跳每航线压缩为单行 KPI 摘要。
-            # 钉钉机器人正文模糊查重（对图链 URL 不敏感）按正文主体
-            # 绝对相似量判重——探针矩阵实锤阈值 ~2000 字节（+100/500
+            # 消费端机器人正文模糊查重（对图链 URL 不敏感）按正文主体
             # 字噪声仍 -1、+2000 字 ok；3815 字节恒定大正文每轮命中，
             # 应答恒 -1「系统繁忙」但照常投递）。小节全量信息在总表
             # PNG 内自含，恒定绝对量降到阈值之下即可恢复真 ok。
             # 达标/回落轮正文随价格变化且信息价值高，保留全量小节。
-            # slim 形态门（r318 三态配置）：full/auto 前期走全量小节，
             # slim（默认推荐）与 auto 降级后走轻量摘要行
             if slim and not hits and not fell:
                 dw = dep_win_txt(route.dep_time_min, route.dep_time_max)
                 # dep_win_txt 自带全角括号形态（「（19:00后出发）」），
-                # 直接拼接不再包一层（双括号实发 15:27 心跳实锤）
                 head = (f"{route.from_name}→{route.to_name}{dw}"
                         if dw else
                         f"{route.from_name}→{route.to_name}")
@@ -2554,8 +2323,6 @@ class Alerter:
                         # 当轮最优在场：价格判据行。档序（十九§9：
                         # 次要信号先丢）——全行（双价+新鲜度）→ 剥
                         # 新鲜度保双价 → 剥中转保直飞价 → 裸身份行。
-                        # 双类在场 50/40 全超曾直落裸档（实发 7/7 轮
-                        # 零价格——审校 P1-1），中间档保价格判据存活
                         bits = []
                         if bd:
                             bits.append(f"直飞 ￥{bd['price']:.0f}")
@@ -2573,7 +2340,6 @@ class Alerter:
                         # 语义是档位去重，保留）
                         if bt and bd:
                             fbs.append(f"> {head} {d_short} ｜ {bits[0]}")
-                        # 剥窗保价档（r321 审校 M1 补档，r322 案1 扩域）：
                         # 窗口头「（19:00后出发）」15.5 半角使上档在
                         # 长 OD 名下数学不可达（实宽 50/40）→ 旧链直落
                         # 地板裸身份=价格判据全灭（原锁双类域，bt 空路
@@ -2594,7 +2360,6 @@ class Alerter:
                         # 拉善 09/25 ｜ 直飞 ￥N」≤40 可落位；短名域
                         # head 预算内原样与本上档逐字同串，由 _fit_line
                         # 首合规天然吸收（上档先选中），仅剥窗档超线域
-                        # 生效（非死档：配置域可达，r322 无窗裸档同款
                         # 论证）；必须排在 bare 之前——bare 在本域合规
                         # 且无价格，排后即永不可达
                         if bd:
@@ -2612,7 +2377,6 @@ class Alerter:
                         # 两个价格的词面 ≥2×（币符+4 位数字）+1 斜杠
                         # =15 半角下限仍>11。
                         fbs.append(f"> {head} {d_short}")
-                        # 无窗裸身份档（r322 案2）：≥11 CJK 城市对
                         # （阿拉善左旗类全史 1361 对）下 bare+win 超 40
                         # （max 46），地板档恒达标律（十九§1）全域兜底
                         # ——无窗裸档 max 31 恒落位；现行 OD 域 bare
@@ -2621,7 +2385,6 @@ class Alerter:
                         if dw:
                             fbs.append(
                                 f"> {head[:-len(dw)]} {d_short}")
-                        # 裸身份地板档（推送审校 P2-1）：双侧 8+ 全角
                         # 自定义城市名域上 bare 与无窗裸档本体即破 40
                         # （实测 49/40）——头侧逐字截名地板收口，日期
                         # 段恒在；现行 OD 域整行合规逐字零回归
@@ -2645,7 +2408,6 @@ class Alerter:
                             # 次要信号先丢——十九§9 档序律）→ 裸身份行
                             line = f"{_base}（{_st}）"
                             fbs = [line, _base, f"> {head} {d_short}"]
-                            # 剥窗档补齐（推送审校 P2-1：本链曾无剥窗
                             # 档，窗词面 15.5 半角使长名域带窗裸身份
                             # 64/40 直发）+ 裸身份地板档，与 best 链
                             # 同律同判据
@@ -2691,8 +2453,7 @@ class Alerter:
                 """出发窗口过滤后该日期班次全空（窗口外整体剔除）的短注：
                 KPI 全空时小节只剩走势图无解释。窗口未配置/有班次→空。
                 ⏳（U+23F3）安全集定谳（与下方 _stale_note 同词面共用）：
-                在案常规款——与 ⏱ U+23F1 同族、图例行数月零事故；强提醒
-                通道（_alert_body/_plain）对 ⏳ 行整行滤除，TTS/短信零
+                通道（_alert_body/_plain）对 ⏳ 行整行滤除，强提醒通道零
                 触达。派生文本新增词面逐字审纪律的补录备案。"""
                 if not dep_win:
                     return ""
@@ -2722,7 +2483,7 @@ class Alerter:
             sec += _stale_note(sections[0]) or _win_empty(sections[0])
 
             def _kpi_block(label, best, th, tag, non_direct=False):
-                """钉钉排版三行制：价格 / 航班 / 决策（行间 \\n\\n 独立成段），
+                """消费端排版三行制：价格 / 航班 / 决策（行间 \\n\\n 独立成段），
                 每行渲染宽 ≤40 半角（20 全角）窄屏不折行；仪表条独立成段
                 （emoji 行 ≤5 格铁律，随文本折行会破坏完整性）。
                 🎯 判「这个价能不能合规买到」组 OR 口径（_tie_any_ok
@@ -2742,7 +2503,6 @@ class Alerter:
                     return ""
                 d = self._delta_txt(deltas, tag)
                 # 链接随最优航班实际渠道，同价多渠道优先去哪儿/携程
-                # （曾固定去哪儿：最低价在携程时点过去看到的价与文案不符）
                 # R30（RT 深链复议收口）：行元素自带渠道 RT 感知深链
                 # （日历行 view 键，tripType=1&arrDate=回程日）优先——
                 # _build_view_url 恒单程形态，往返行点开单程页=所见非所点
@@ -2769,10 +2529,9 @@ class Alerter:
                         qual_hit = _tie_any_ok(best, th, route, True)
                     else:
                         qual_hit = _tie_any_ok(best, th, route, False)
-                    # 行情注仅「低￥N」需解释为何没弹窗时挂（
+                    # 行情注仅「低￥N」需解释为何没强提醒时挂（
                     # 收紧为严格破线）：恰达线 diff==0 时 gap_txt 已出
                     # 完整词面「行情破线」，再叠「·行情/（行情价）」
-                    # 同屏双行情标（「行情破线·行情」实测曾直出行1）
                     mkt_note = best["price"] < th and not qual_hit
                     # 差额词单源（收口）：恰达线非达标口径读
                     # 「行情破线」不读「达线」（与 🟩 图例同语言）。
@@ -2783,14 +2542,12 @@ class Alerter:
                     # 行1：最优价（可点）+ 线 + 差额——一行看全；语义点
                     # 与图例/mini KPI/日报同语言：🎯=达标口径破线、
                     # 🟩=行情破线未必达标、🟨=擦边（≤10%）；超线是
-                    # 默认态不加点（点密=噪音，用户实锤「蓝色标识太多」，
                     # 差额数字自表达，撤 🟦 文本点）
                     # 语义点与图例/mini KPI/日报同语言：点位走 tier_dot
                     # 单源（判定语义=本消费点的达标口径 qual_hit）
                     dot = tier_dot(qual_hit, diff, th)
                     # 未知平台 _build_view_url 返回空：剥链接壳出纯文本
                     # （不给 [..]() 空壳坏链）。加粗=「该出手」扫读梯度
-                    # （三处统一仅 🎯 粗——曾有点即粗/仅🎯粗两种
                     # 并存，🟩/🟨 粗稀释主次；mini_kpi 单档粗为准）
                     _core = f"{dot}{label} ￥{best['price']:.0f}"
                     _em = f"**{_core}**" if qual_hit else _core
@@ -2801,17 +2558,14 @@ class Alerter:
                     if mkt_note:
                         forms = [base1 + _MKT_NOTE_PAREN,
                                  base1 + _MKT_NOTE, base1,
-                                 # 剥线地板档单源（r309 E1：5 位数线
                                  # 带末档超宽的恒达标兜底，与 pct 链
                                  # 尾同源）
                                  _bare_line_form(base1)]
                         # 行3 注与括注同出转写表投影（词面改版日自动
-                        # 跟随；裸字面量曾与转写表值耦合，ntfy/短信/TTS
                         # 侧剥注表按同词面剥注，分叉即叠词残留）
                         l3_note = TIER_TRANSCRIBE["mkt"].strip()
                     else:
                         # 尾注幅度词面单源 _kpi_pct_suffix（擦边带挂
-                        # 「擦边N%」四语言同源，banker 旁路词面曾与
                         # 图内互斥）；三档降级链单源 _pct_fallback_forms
                         pct = _kpi_pct_suffix(best["price"], th)
                         forms = _pct_fallback_forms(base1, pct)
@@ -2836,7 +2590,6 @@ class Alerter:
                 # 还是次日达」的决策辨识信息，涨跌是次要信号）。
                 # 日历最低价行时刻诚实留空——无守卫时行2 退化为
                 # 「日历最低价 →」悬垂箭头（hits 路径 seg 段同病姊妹
-                # 残留，推送审校 P3-1）：时刻双空只留名字，箭头骨架
                 # 语义对日历价行本来不可达
                 _dep_t = str(best.get("depTime") or "").strip()
                 _arr_t = str(best.get("arrTime") or "").strip()
@@ -2845,7 +2598,6 @@ class Alerter:
                            if (_dep_t and _arr_t)
                            else str(best.get("name", "") or ""))
                 # 跨天括注态（与 hits 行 base_seg「(+)」同贴法——
-                # 同屏 bare/括注双形态曾并存，统一读感）
                 _cx = best.get("crossDayDesc") or ""
                 if _cx:
                     _cx = f"({_cx})"
@@ -2858,8 +2610,6 @@ class Alerter:
                 tc = self._trans_city(best)
                 if tc:
                     lay = str(best.get("layoverT") or "").strip()
-                    # 经/停分 token（审校 P3-2）：合一段被地板逐字
-                    # 截曾产「停2:」半截时刻（噪音）——拆开后地板
                     # 装载按 token 整删，时刻要么完整要么缺席；
                     # 经停城市（主要辨识信息）优先保
                     toks.append(f"经{tc}")
@@ -2867,7 +2617,6 @@ class Alerter:
                         toks.append(f"停{lay}")
                 elif str(best.get("stopCity") or "").strip():
                     # 占位/无中转城市但带经停城市：经停词面 + 经停停留
-                    # 配对（审查 P2-2 占位洞——原真值门在此仍取 layoverT）
                     sc = str(best.get("stopCity")).strip()
                     st = str(best.get("stopTimeT") or "").strip()
                     toks.append(f"经停{sc}" + (f" 停{st}" if st else ""))
@@ -2876,7 +2625,6 @@ class Alerter:
                     if lay:
                         toks.append(f"停{lay}")
                 if tc or str(best.get("stopCity") or "").strip():
-                    # 直挂词面三态（P2-4）：直挂筛选航线
                     # 「行李直挂/直挂未标注」（判据缺失警示合理）；未配置
                     # 筛选时渠道未标注→中性省略（「直挂未标注」是假警示，
                     # 「行李直挂」则把未标注谎报成真值——两侧都不许）
@@ -2892,9 +2640,8 @@ class Alerter:
                 if pad_tok:
                     toks.append(pad_tok)
                 cn = _cabin_cn(cabin_clean(best))
-                # 孤「经济舱」行3 整段省略（推送审校 P3-②：直飞行默认
                 # 舱位独占引用段占生产推送 78.5%，WinToast 连读
-                # 「；经济舱；」、短信/TTS 同耗——「默认态不占语义位」
+                # 「；经济舱；」、强提醒通道 同耗——「默认态不占语义位」
                 # 与「超线不加点」同哲学）。非默认舱位（公务/头等/
                 # 超级经济）=异常态警示必留；「经济舱(Y)」括注形态含
                 # 退改等级信息不省（只省裸词）；行3 已有别 token
@@ -2977,7 +2724,6 @@ class Alerter:
                     if th > 0:
                         diff = best["price"] - th
                         # 🎯=组 OR 口径（_tie_any_ok 单源，与首日期
-                        # _kpi_block 同判定；曾判达标班另一班，行情班
                         # 破线挂 🎯 误导出手）；点位走 tier_dot 单源
                         qual_hit = _tie_any_ok(best, th, route, bool(_tr))
                         dot = tier_dot(qual_hit, diff, th)
@@ -2993,10 +2739,9 @@ class Alerter:
                         gap = gap_txt(best["price"], th, qual_hit)
                         # 语义点前置（与 KPI 行1/日报同式，档位扫读同位）；
                         # 「直飞 ￥N」空格与主 KPI 同形态（对齐，
-                        # 同消息内 KPI 曾两种贴法）
                         seg = f"{dot}{label} {px} {gap}"
                         # 🟩=行情破线未必达标：补「·行情」短注解释
-                        # 「价低却没弹窗」（与主 KPI mkt_note 同语义；
+                        # 「价低却没强提醒」（与主 KPI mkt_note 同语义；
                         # 收紧为严格破线——恰达线 gap_txt 已出
                         # 「行情破线」完整词面，再叠注=同屏双行情标）
                         if diff < 0 and not qual_hit:
@@ -3005,7 +2750,6 @@ class Alerter:
                         _pv = f"￥{best['price']:.0f}"
                         px = f"[{_pv}]({url})" if url else _pv
                         # label 与价格间空格同 th 分支（未设线裸贴
-                        # 「中转[￥N]」曾与主 KPI 两种贴法并存）
                         seg = f"{label} {px}"
                     segs.append(seg)
                 if not segs:
@@ -3020,7 +2764,6 @@ class Alerter:
             for _s in sections[1:]:
                 sec += _mini_kpi(_s) or _stale_note(_s) or _win_empty(_s)
             tl = self._trend_line(route, sections[0]["date"])
-            # 建议跨日期选「距线比例最近」的日期发言（曾静默只看首日期
             # ——次日更近线时建议失真）；选中非首日期时措辞带日期限定，
             # 整行超宽丢日期前缀（行宽铁律：丢注不丢数）
             _gaps = [(self._sect_gap_ratio(route, s), s) for s in sections]
@@ -3029,58 +2772,30 @@ class Alerter:
             if _gaps:
                 _gr, sg_s = min(_gaps, key=lambda x: x[0])
                 sg = self._suggest_line(route, sg_s)
-            # 建议独占短引用块（与趋势合块曾超手机行宽，钉钉折行后
             # `> ` 缩进丢失）；趋势行常驻：近 7 天窗（168h）超出走势
-            # 图 48h 承载，图内无同源信息——曾以「与图完全重复」撤
             # 常驻系依据失实，正常有图轮的 7 天趋势随之彻底消失
             # （图内容量≥被撤文本版）；判向取直飞（主档）段：直飞↑
-            # 中转↓混合时按全文含箭头判向曾整条误标 📉
             if sg:
                 sg_line = f"> 💡 {sg}"
                 if len(sections) > 1 and sg_s is not sections[0]:
                     sg_line = (f"> 💡 {self._date_short(sg_s['date'])} {sg}")
                 sec += _fit_line(sg_line, fallbacks=[
-                    # 去税注档（推送审校 P3-2）：pad>0 旋钮域最长擦边
                     # 词面组合 41/40，旧 fallback 与基档逐字同一=零降
                     # 级（_fit_line 全超原样吐末档）——税前注是次要
                     # 信号先丢，gap/档位词面单源不动；截名地板恒落位
                     sg_line.replace("（税前价）", ""),
                     _clip_dw(sg_line, 40)]) + "\n\n"
             if tl is None:
-                # 查询异常（磁盘满窗实锤）：补缺失标注防「静默消失」
                 # （无数据空串仍静默省略——异常才提示，常态零噪音）
                 sec += _TREND_MISSING_NOTE + "\n\n"
             else:
                 # 组装单源 _trend_block（日报 build_and_push 同消费，
                 # 能力对称三十§3）；空串返回时 += '' 无害
                 sec += _trend_block(tl)
-            # 走势图逐日期标注：多日期航线图注+alt 带日期（相邻两张
-            # 不再难分辨）；单日期维持无标注。with_charts=False（预览）
-            # 整段跳过——无 round_charts 时缺图分支恒走「缺失」，
-            # 预览器里是假警告
-            _multi_d = len(sections) > 1
-            for s in sections if with_charts else ():
-                cu = (self.round_charts or {}).get(
-                    (route.from_code, route.to_code, s["date"]))
-                if not cu:
-                    # 缺图显式标注（曾静默 continue：该日期只剩 KPI
-                    # 没图，读者不知是没生成还是没传上）；词面中性
-                    # 「缺失」——生成失败与上传失败在本层不可分辨
-                    # （具体归因看监控日志，词面猜测曾误导 ops 对账）；
-                    # 趋势行已常驻本小节前部，此处不再补位防双份
-                    sec += (f"> ⚠️ {self._date_short(s['date'])} "
-                             f"走势图缺失\n\n")
-                    continue
-                if _multi_d:
-                    sec += (f"> 🗓 {self._date_short(s['date'])} 走势\n\n"
-                             f"![走势 {self._date_short(s['date'])}]({cu})\n\n")
-                else:
-                    sec += f"![走势]({cu})\n\n"
             # 节收集：达标航线恒全量；mini 行按各日期预生成（降级时
             # 价格/差额/链接核心判据由总表图与 mini 行双承载）
             hit_flag = any(r is route for r, *_x in hits)
             # 整节降级替身语境：mini 行挂航线短名（降级后上方无 ####
-            # 标题托底，行须离链辨识归属，审校 P3-1）；节内第 2+ 日期
             # 消费点（sections[1:] 循环）默认无 tag，标题托底零变化
             minis = "".join(
                 _mini_kpi(s, f"{self._route_short(route)} ") or ""
@@ -3093,7 +2808,6 @@ class Alerter:
         for route, s, kind, f, th in hits:
             cross = f.get("crossDayDesc") or ""
             # seg 降级链：超宽依次丢停留时长 → 丢经停/中转城市 → 保时刻跨天。
-            # （推送审校 P2-1）：`> ` 前缀（2 半格）入量纲——
             # _fit_line 守 40 必须连同拼行前缀一起计，否则实渲染 41-42，
             # 与 KPI 行3/图例/建议行（前缀计入）同消息两套预算。
             # 日历最低价行（crawlers 域 name=「日历最低价」）时刻诚实
@@ -3120,15 +2834,13 @@ class Alerter:
             # 行3：航线日期一组，渠道/差额/渠道直达链接 · 分隔（用户被
             # 叫来最想点的就是这条）；链接渠道同价优先去哪儿/携程；
             # 超宽降级：先丢渠道名裸文本（保链接）→ 丢链接 → 航线+差额
-            # 兜底。链接词=渠道名裸词（「打开」二字曾让剥名保链档在
             # 5 位差额形态 41/40 恰超——链接动作件在 5 位线达标轮整体
-            # 降档缺席；裸词省 4 半角恒落位，钉钉 markdown 链接蓝字
+            # 降档缺席；裸词省 4 半角恒落位，推送 markdown 链接蓝字
             # 可点语义不变）
             plat_key = self._pref_platform(f, s.get("all_flights") or [f])
             plat_cn = self.plat_cn(plat_key)
             rd = f"{self._route_short(route)} {self._date_short(s['date'])}"
             # 展示价差额文案共用 _low_txt（税前注 pad>0 条件单源，两版
-            # 曾分叉）；pad=0（重标定）标注自动消失
             low = _low_txt(f["price"], th, f.get("_platform"))
             # 未知平台 _build_view_url 返回空：跳过链接只出纯文本
             _jump_url = self._build_view_url(route, s["date"], plat_key)
@@ -3143,14 +2855,9 @@ class Alerter:
                 tail = _fit_line(f"> {rd} · {plat_cn} · {low}",
                                  fallbacks=[f"> {rd} · {low}"])
             # 每行独立引用短块（\n\n 分隔）：PC 端单 \n 会把引用行粘成
-            # 一整段、`> ` 缩进丢失（钉钉渲染铁律）
+            # 一整段、`> ` 缩进丢失（消费端渲染铁律）
             # 首行套行宽守卫（超长航司名可破 40 半角，补）；
             # 达标命中=🎯 档：档位词加粗与 legacy 单航线版统一（两版
-            # 曾一粗一不粗，加粗=档位信号在 hits 首行断档）。
-            # 双名剥档（审校 P3-1）：「新海航｜金鹏航空 Y87519」超宽
-            # 曾整名直落去名档（head 自身无航班号=身份净失）——先试
-            # 剥「A｜」营销名段（_l2_fallbacks 双名剥档同律）；r286
-            # P2-1 补纯联程剥档：「海南航空 HU7849/春秋9C8845」无「｜」
             # 穿过双名档直落地板（head 与 seg 行均无码，命中行身份仅剩
             # 时刻+经停）——剥「/」后段保首名+首码。档序按信息优先：
             # 剥名档（双名形态可达）→ 剥联程档（纯联程可达）→ 地板；
@@ -3218,100 +2925,51 @@ class Alerter:
         if demoted or hit_demoted:
             desp += _demote_note(demoted, hit_demoted) + "\n\n"
         desp += "".join(hit_out)
-        # 明细总表（所有航线合并一张图）——预览模式跳过图床上传；
-        # 生成/上传失败时补独立引用短块兜底（总表是比价唯一载体，
-        # 静默缺失曾让读者以为本轮无明细）
-        # 运维对账注（自文本段撤入总表 PNG 小注——「跳转文案
-        # 才用文本」定律：无数据渠道/直挂标注缺失/孤低价拦截/全渠道
-        # 无数据均无跳转需求，文本直出曾占推送首屏；仅图挂兜底回退文本）
+        # 明细总表与运维对账注都是文本段（无图）。
         ops_notes = self._ops_notes(rs_list, no_data)
-        if with_tables:
-            table_md = self._flights_table_md_multi(
-                rs_list, ops_notes=ops_notes)
-            if table_md:
-                desp += table_md
-            else:
-                # 图挂兜底（与 legacy 单航线同律：信息不能跟图一起消失，
-                # 补齐 multi 生产主路径的不对称）：各航线 TOP 明细
-                # + 各渠道最低行情退回文本；_fmt_flight_line 无链接，符合
-                # 「跳转文案才用文本」定律（此处是图挂兜底区，与 legacy 同）；
-                # 运维对账注一并回退（入图主路径的文本副本）。
-                # 总额预留制（审校 P1-1/P1-2）：兜底块曾无预算直拼，
-                # 大数据形态 28K 顶到发送端截断、被切的恰是兜底明细自身
-                # 且垫底的 @段一并蒸发——兜底头/说明行/@段先全额预留，
-                # ops 注与航线明细块在剩余预算竞争，挤出转让位说明行
-                _at_seg = (f"\n\n@{self.at_mobile} "
-                           if (hits and self.at_mobile) else "")
-                _fb_head = "> ⚠️ 明细总表缺失，完整明细见控制台\n\n"
-                _fb_note = "⚠️ 部分航线明细因超长让位，见控制台\n\n"
-                fb_budget = (15000 - len((desp + _fb_head).encode("utf-8"))
-                             - len(_at_seg.encode("utf-8"))
-                             - len(_fb_note.encode("utf-8")))
-                fb_used = 0
-                fb_out = []
-                fb_demoted = False
-                for _n in ops_notes:
-                    # 回退行同受 40 半角铁律（推送审校）：注内
-                    # 「孤低价拦截×N：飞猪￥9900、去哪儿￥9500」形态可
-                    # 超宽——超宽截尾（无 fallback 语义=超宽原样，故补
-                    # 空尾档截到不超宽），对账全量可循控制台。
-                    # 尾注「（截）」（推送审校 P1）：U+2026「…」
-                    # 钉钉渲染成。。（:2256 自定律），ntfy/短信侧
-                    # 已去 …，文本回退路径同律收口
-                    # （推送审校 P1-1）：「> ⚠️ 」前缀（5 半格）
-                    # 入 _fit_line 量纲——重放实测 41 半角超宽行（
-                    # hits 三行同病漏网），前缀拼进候选串真修
-                    _pre = "> ⚠️ "
-                    # 推送审校 P2-2：渠道清单逐字截（推导收口
-                    # _ops_fallbacks 单源，测试真执行级）
-                    _ln = _fit_line(_pre + _n,
-                                    fallbacks=_ops_fallbacks(_n, _pre)) + "\n\n"
-                    _lb = len(_ln.encode("utf-8"))
-                    if fb_used + _lb <= fb_budget:
-                        fb_out.append(_ln)
-                        fb_used += _lb
-                    else:
-                        fb_demoted = True
-                for rt, secs in rs_list:
-                    for blk in (self._top3_blocks(rt, secs),
-                                self._channel_market_lines(secs)):
-                        if not blk:
-                            continue
-                        bb = len(blk.encode("utf-8"))
-                        if fb_used + bb <= fb_budget:
-                            fb_out.append(blk)
-                            fb_used += bb
-                        else:
-                            fb_demoted = True
-                desp += _fb_head + "".join(fb_out)
-                if fb_demoted:
-                    desp += _fb_note
 
         # 同班比价不再出文本段：纯数据无跳转需求，总表 PNG
         # 已含同数据三列比价表且渠道链完整不截断（文本版超 3 家只展两端
-        # 曾被用户视为「推送数据缺失」）；文本只保留需跳转的文案。
-        # 无数据渠道/直挂标注/孤低价/全渠道无数据四类对账注同定律撤入
-        # 总表 PNG 小注（ops_notes 见上）——文本直出曾占首屏，
+        # 明细与对账注（文本段，按字节预算拼装；超预算的记录转「见控制台」）
+        det_head = "> 📋 明细总表\n\n"
+        det_note = "⚠️ 部分航线明细因超长让位，见控制台\n\n"
+        det_budget = (15000 - len((desp + det_head).encode("utf-8"))
+                      - len(det_note.encode("utf-8")))
+        det_used = 0
+        det_out = []
+        det_demoted = False
+        for note in ops_notes:
+            line = _fit_line("> ⚠️ " + note,
+                             fallbacks=_ops_fallbacks(note, "> ⚠️ ")) + "\n\n"
+            lb = len(line.encode("utf-8"))
+            if det_used + lb <= det_budget:
+                det_out.append(line)
+                det_used += lb
+            else:
+                det_demoted = True
+        for rt, secs in rs_list:
+            for blk in (self._top3_blocks(rt, secs),
+                        self._channel_market_lines(secs)):
+                if not blk:
+                    continue
+                bb = len(blk.encode("utf-8"))
+                if det_used + bb <= det_budget:
+                    det_out.append(blk)
+                    det_used += bb
+                else:
+                    det_demoted = True
+        desp += det_head + "".join(det_out)
+        if det_demoted:
+            desp += det_note
         # 运维对账无跳转需求不属「跳转文案」豁免区
 
         # 全消息无任何可点链接时兜底一个查价入口（判定收编
-        # _ensure_jump_link 单源：multi 曾内联一份、单航线版整段缺失）
-        # 首个非空 entry 的首个小节（r286 P3-3：全空节入口时
-        # ordered[0][1][0] 曾 IndexError——与小节循环 continue 同契约）
         first_sec = next(((r, ss[0]) for r, ss in ordered if ss), None)
         if first_sec:
             desp = self._ensure_jump_link(desp, first_sec[0], first_sec[1])
 
-        at_mobiles = None
-        if hits and self.at_mobile:
-            at_mobiles = [self.at_mobile]
-            # @段前空段归一：上游尾部形态不一（表格/兜底块/跳转链接
-            # 各自带 0-2 个尾 \n），直接拼 \n\n 会出双空段（钉钉折叠成
-            # 大空白）、裸拼单 \n 又让 PC 端 @ 段与上一行粘连——rstrip
-            # 后补段落级分隔，恒恰一个空段
-            desp = desp.rstrip("\n") + f"\n\n@{self.at_mobile} "
         return {"title": sanitize_desp(title), "desp": sanitize_desp(desp),
-                "hits": hits, "at_mobiles": at_mobiles}
+                "hits": hits}
 
     def _ensure_jump_link(self, desp: str, route, section: dict) -> str:
         """全消息无任何可点链接时兜底一个查价入口（单源委托模块级
@@ -3334,38 +2992,29 @@ class Alerter:
         # _prev_hit（回落出线）轮结构性必达，详见 _heartbeat_gate
         if not hits and not self._prev_hit and not self._heartbeat_gate():
             return False
-        fresh_hits = [h for h in hits if self._phone_should_ring(h)]
+        fresh_hits = [h for h in hits if self._hit_is_new(h)]
         p = self._digest_payload(rs_list, fresh=bool(fresh_hits),
-                                 with_tables=True,
                                  fell=bool(self._prev_hit and not hits),
                                  no_data=no_data,
-                                 slim=self._hb_slim())
-        title, desp, at_mobiles = p["title"], p["desp"], p["at_mobiles"]
-        # 电话/强提醒不依赖钉钉成功——钉钉网关抖动时电话必须照响；
-        # 但持续达标时去抖：同航线同类别 2h 内或降幅不足 ￥50 不重拨。
-        # 详情页存档先行：nid 链接进钉钉文案 + Windows 弹窗 launch 共用
+                                 slim=True)
+        title, desp = p["title"], p["desp"]
+        # 强提醒不依赖主推送成功——主通道网关抖动时强提醒必须照发；
+        # 但持续达标时去抖：同航线同类别 2h 内或降幅不足 ￥50 不重推。
+        # 详情页存档先行：nid 链接进消费端文案 + Windows 强提醒 launch 共用
         # （仅达标轮有详情页；非达标轮置空串=邮件「打开控制台」按钮
         # 不渲染，与 desp 侧「📲 完整详情」仅 fresh_hits 追加同口径）
         launch = ""
         if fresh_hits:
             launch = self._archive_notify(title, desp)
-            # 回环 base_url（127.0.0.1）只供本机弹窗 launch：desp 追加
+            # 回环 base_url（127.0.0.1）只供本机强提醒 launch：desp 追加
             # 该链接手机点必死链
             if launch and self._launch_public():
-                desp = _append_before_at(
-                    desp, f"[📲 完整详情（点击直达）]({launch})")
-            # 通道失败浮出水面（电话哑弹两天无人察觉的教训）：
-            # 失败警告进钉钉主推，读者知道该去查电话/弹窗通道
-            if not self._send_urgent(title, desp, fresh_hits, launch=launch):
-                desp = _append_before_at(desp, URGENT_FAIL_NOTE)
+                desp = (desp or "").rstrip("\n") + "\n\n" + f"[📲 完整详情（点击直达）]({launch})"
         # 单次发送（send 内部零重试）——不外层加码：
-        # 钉钉 -1 存在"幽灵送达"（报错但消息已入群），外层重试会造成
-        # 重复消息打扰；偶发丢失由下轮心跳自然补，达标场景电话独立兜底
+        # 外层重试会造成重复消息打扰；偶发丢失由下一轮心跳自然补。
+        # 达标去抖只在真正的新达标时报警，不再重复打扰。
         sent = self.notifier.send(
-            title, desp, at_mobiles=at_mobiles,
-            # 邮件按钮是 launch 的消费者之一（钉钉/ServerChan 收下即忽略）：
-            # 回环 base_url 时按钮 href 点开必死链，与 desp 文本链/ntfy 同律过滤
-            launch=(launch if self._launch_public() else ""))
+            title, desp, launch=(launch if self._launch_public() else ""))
         if sent:
             self.logger.info("[聚合] 已推送: %s", title)
         else:
@@ -3382,136 +3031,15 @@ class Alerter:
                 self.logger.info("[静默] %s–%s 免打扰时段，风暴连推跳过",
                                  self.quiet_start, self.quiet_end)
             else:
-                self._storm(title, desp, at_mobiles, launch=launch)
+                self._storm(title, desp, launch=launch)
         return bool(hits)
 
-    def _flights_table_md_multi(self, rs_list: list,
-                                ops_notes: list = None) -> str:
-        """所有航线的明细合并成一张总表图（分组标题带航线缩写+日期）。
-        ops_notes：运维对账注列表，直挂图内小注（自文本段撤入
-        ——「跳转文案才用文本」定律）。"""
-        try:
-            from report import render_flights_table, upload_chart
-            rows = []
-            summary_bits = []
-            names = []
-            for route, sections in rs_list:
-                short = self._route_short(route)
-                od = f"{route.from_code}{route.to_code}"
-                if od not in names:   # 同航线多日期独立 entry：OD 去重保序（曾拼 URCSHAURCSHA 型重复文件名）
-                    names.append(od)
-                for s in sections:
-                    dshort = self._date_short(s["date"])
-                    for kind, key, th, icon in (
-                            ("direct", "top_direct", route.alert_direct, "✈️ 直飞"),
-                            ("transfer", "top_transfer", route.alert_transfer, "🔁 中转")):
-                        fs = []
-                        for f in s.get(key) or []:
-                            g = dict(f)
-                            # tie 组达标 OR（_tie_any_ok 单源）：同价
-                            # 合并行按首成员单判曾漏标达标；
-                            # 补位行不参达标色（_row_qual 单源——
-                            # 补位低价照打真达标绿=「可出手」指向
-                            # 过期价，达标判定只认当轮）
-                            g["_qual"] = _row_qual(g, th, route,
-                                                   kind == "transfer")
-                            g["_th"] = th   # 表格图价格三档（擦边琥珀档）判定用
-                            fs.append(g)
-                        lbl = f"{icon}最优 · {short} {dshort}"
-                        # 中转组头必须带到达时限（判据不得仅限 label_override
-                        # 为空时渲染——那样 multi 总表不可见）；超宽省略小字
-                        if kind == "transfer" and route.transfer_arrival_max:
-                            _tag = f" · 次日{route.transfer_arrival_max}前到"
-                            if _dw(lbl + _tag) <= 60:
-                                lbl += _tag
-                        # plat_mins：组尾「各渠道最低」子节（自钉钉
-                        # 文本段撤入图——无链接行情一律入图的定律）。
-                        # 只挂中转组尾（曾直飞/中转两组各挂一份同值子节，
-                        # 版面重复渲染 ×4）；词条「含直飞」消歧——列的是
-                        # 全类合并口径，非中转渠道最低（与日报路径同构）
-                        meta4 = {"layover_min": route.transfer_layover_min,
-                                 "arrival_max": route.transfer_arrival_max}
-                        if kind == "transfer":
-                            meta4["plat_mins"] = self._plat_mins_for(s)
-                        rows.append((kind, fs, lbl, meta4))
-                    bd = s.get("best_direct")
-                    if bd:
-                        # 图内 summary 带档位词（与日报 summary
-                        # 同语言 kpi_tier_txt 单源）：图脱离消息上下文
-                        # 时无线无档的「直飞￥1580」无法判档
-                        _qd = _qual_price(bd) <= route.alert_direct
-                        summary_bits.append(
-                            f"{short} {dshort} "
-                            + kpi_tier_txt("直飞", bd['price'],
-                                           route.alert_direct, _qd))
-                    bt = s.get("best_transfer_mkt") or s.get("best_transfer")
-                    if bt:
-                        # 摘要补中转最低（单航线版已有，多航线版曾漏——
-                        # 图脱离消息上下文时中转行情不可见）；口径与 KPI 行
-                        # 一致（_tie_any_ok 组 OR 单源）
-                        _qt = _tie_any_ok(bt, route.alert_transfer, route,
-                                          True)
-                        summary_bits.append(
-                            f"{short} {dshort} "
-                            + kpi_tier_txt("中转", bt['price'],
-                                           route.alert_transfer, _qt))
-                # 同班比价候选（跨全部日期，每航线一组）：候选组带日期，
-                # 多日期航线 label 标日期区分（曾只取首日期，且候选块
-                # 在逐日期循环里被整份重复插入）
-                # top_n=4：文本比价段已撤（无跳转需求的内容只出图），
-                # 图是比价唯一载体，候选容量对齐原文本版
-                cands = self._fp_cands(sections, top_n=4)
-                if cands:
-                    # 单源组装（multi 曾保留第三份内联组装，
-                    # chain/outlier 加字段必漏本端）；label 日期段由
-                    # date_labels 开关在单源内补
-                    comp = self._compare_rows(
-                        cands, date_labels=len(sections) > 1)
-                    # 组头带航线归属（多航线总表里比价组曾无主）+ 日期段
-                    # （候选可来自任一日期，取法同小节标题 d_span；
-                    # r286 P2-2：按日历序取排序日期首尾——sections 按
-                    # 达标置前重排后，原 sections[0]/[-1] 取法曾产出
-                    # 「10/06-10/05」倒挂。注意 ds_all 在 _digest_payload
-                    # 的同名变量是另一函数，此处自算不跨函数复用）
-                    ds_all_c = sorted(s["date"] for s in sections)
-                    c_span = self._date_short(ds_all_c[0])
-                    if len(ds_all_c) > 1:
-                        c_span += f"-{self._date_short(ds_all_c[-1])}"
-                    rows.append(("compare", comp,
-                                 f"同班比价 · {short} {c_span}"))
-            # 同 OD 多日期去重（rs_list 每航线一条、sections 每日期一条，
-            # 曾拼「乌鲁木齐→上海 ｜ 乌鲁木齐→上海」重复标题）
-            ods = []
-            for r, _ in rs_list:
-                od = f"{r.from_name}→{r.to_name}"
-                if od not in ods:
-                    ods.append(od)
-            title = " ｜ ".join(ods[:2]) + (f" 等{len(ods)}航线" if len(ods) > 2 else "")
-            out_png = (f"{render_dir()}/flights_table_{_png_user_tag(self.user)}"
-                       f"{''.join(names[:2])}.png")
-            render_flights_table(
-                rows, title, out_png, summary=summary_bits,
-                stamp_note="当轮+近6h补位",
-                ops_notes=ops_notes or [])
-            url = upload_chart(out_png, None, self.logger,
-                               ih=self.image_host)
-            if url:
-                return (f"#### 📋 明细总表 {_TBL_HEAD_TIER}\n\n"
-                        f"![明细总表]({url})\n\n")
-            self.logger.warning("[总表] 上传失败")
-        except Exception as e:
-            self.logger.warning("[总表] 生成失败: %s", e)
-        return ""
-
-    # ---------- 行情报告（digest） ----------
     @classmethod
     def _fmt_flight_line(cls, f: dict, idx: int = None, mark: str = "",
                          keep_cross: bool = False,
                          in_hits: bool = False) -> str:
         cross = f.get("crossDayDesc", "")
-        # 日历最低价行时刻诚实留空（r333 P2-1，与行2 l2_base 同判据）：
         # 无守卫时产出「→ 当日达」假时刻骨架——假到达词面污染「按到达
-        # 时刻误判当日达」决策防线（十九§9 族），且与图内明细行
         # 「dep/arr 空格子」的诚实形态同屏两种语言。时刻双空=箭头段
         # 与当日达尾注整段缺席（名字+价格判据保留），full/skeleton
         # 两档同律，四消费点（TOP5/渠道行情兜底）随单源自动收敛
@@ -3523,7 +3051,6 @@ class Alerter:
         _seg = f" {f['depTime']}→{arrive}" if _has_t else ""
         # 中转行补停留时长（「经哪+停多久」缺一不可）；经停行（同机号）
         # 补经停城市。配对门走 _trans_city 单源（与 _via_txt 同门）——
-        # 占位「中转」行落经停词面时停留同取 stopTimeT（审查 P2-2）
         trans = ""
         if cls._trans_city(f):
             via = cls._via_txt(f)
@@ -3555,15 +3082,11 @@ class Alerter:
         # 列表（PC 端两行粘连）
         no = f"{idx}. {mark}" if idx else f"- {mark}"
         # 价格加粗仅在 🔥 档行（加粗=档位信号）；普通行情行裸文本。
-        # :.0f 单源自守（r242 审校 Minor-1）：上游取整门是远程守卫
-        # （十九§2 守卫离位族），float 价直达曾产「￥12345.0」且
         # bare 地板档 42/40 超预算
         px = f"**￥{f['price']:.0f}**" if mark else f"￥{f['price']:.0f}"
         full = (f"{no}{px} {f['name']}{_seg}{trans}（{plat_full}）")
         # TOP3 明细行同受 20 全角铁律约束（全链唯一无守卫的行：中转+经
-        # 停+全程时长+角标曾轻松超宽，手机断点失控）：超宽依次丢全程
         # 时长→税前/补位角标→当日达；经X 随骨架档走（城市辨识不先于
-        # 停X 丢，审校 P2-2），骨架档「№ ￥x code dep→arr（+1天/经X
         # 停X）（渠道/同价×N）」辨识信息跟入，渠道名让位两档后
         # 舍停→舍经→逐字截码地板恒 ≤40
         if _disp_dw(full) <= 40:
@@ -3573,9 +3096,7 @@ class Alerter:
         slim2 = slim1.replace("·税前", "")
         if f.get("_stale_h"):
             # 词面单源消费（含「刚补位」新形态）——裸 :.0f 表达式
-            # 曾与新词面失配致剥段失效（兄弟消费点判例）
             slim2 = slim2.replace(f"·{_stale_txt(f['_stale_h'])}", "")
-        # 档序对齐（审校 P2-2）：经X（城市辨识）不再在中间档先于停X
         # （时长量化）被丢——中间带只丢「当日达」词面；经X 随骨架档
         # 走（「停多久」必配「经哪」），bare 舍停先于舍经，跨天恒保
         via = cls._via_txt(f)
@@ -3585,10 +3106,8 @@ class Alerter:
         # 末档=骨架行：原末档回传 full 本身，_fit_line 全超时
         # 返回末档即原样输出超宽行、守卫形同虚设（与上方 docstring「骨架
         # 保底」自相矛盾）。骨架保留 no+px——序号/🔥 档位/价格加粗是
-        # 档位信号，骨架也不能掉档（曾只剩裸价时刻，TOP3 亮 🔥 语义丢失）
         code = f.get('code') or f.get('name') or ''
         # 辨识信息骨架档跟入（档序律：辨识信息最后丢）：跨天（+1天）
-        # 曾在骨架档整体消失——跨天班按到达时刻误判当日达；停X=中转
         # 判据。渠道名/同价计数价值最低（_dedup_tie 同注）让位一档
         sk_id = f"（{cross}）" if cross else ""
         if via:
@@ -3601,9 +3120,6 @@ class Alerter:
         skeleton = (f"{no}{px} {code}{_skseg}{sk_id}"
                     f"（{f'同价×{tie}' if tie > 1 else plat}）"
                     ).replace("  ", " ")
-        # 去括号骨架档（校准 P2-2 补）：骨架带全角括号对恰卡 41 的形态
-        # （「（同价×N）」4 半角括号）曾塌 bare 丢同价计数——括号是包装
-        # 不是信息，先于逐字截剥。「（」换空格而非双删（推送审校 P2-5）：
         # 尾段「→13:50（去哪儿）」双删后时刻与渠道名贴成「13:50去哪儿」
         # 两词粘连；空格替换保留词界且净省 3 半角仍达标
         skeleton_nb = (skeleton.replace("（", " ").replace("）", "")
@@ -3612,30 +3128,22 @@ class Alerter:
         # _fit_line 全超会原样吐末档——末档必须恒 ≤40。code 缺码回落
         # 长航司名（f.get('name')，「海南航空HU7849」形）时裸拼可破 40
         # （重放 44/41，理论边：生产 25,255 行缺码 0）——剥段序
-        # （r285 档序对齐后）：双码剥段→舍 停X（时长量化先让位）
         # →舍 经X（城市辨识次让位）→逐字截码，跨天恒保到地板
-        # （价格+时刻+跨天=误判当日达防线最小集）。
         # 渠道段在 bare 整体剥除（渠道维度由明细总表图兜底）；不设
         # 「剥渠道保完整码」独立档——与 bare 在码放得下时输出逐字
         # 相同、码放不下时同超，数学死档（两方向都推不出可辨输出）
         head = f"{no}{px} "
         tail_b = ((f" {f['depTime']}→{f['arrTime']}{sk_id}" if _has_t
                    else (f" {sk_id}" if sk_id else "")))
-        # 联程双码剥后段（推送审校 P1-1）：双码行逐字截先截码产出
         # 悬垂「UQ2509/」乃至码截空让航班号整体消失（图挂兜底轮
         # 文本=明细唯一载体）——「剥「/」后段保首段」零损耗，先于
-        # 逐字截（同构先例 r235 P1 _l2_fallbacks）。档序折入 bare
-        # 地板：全码→首段→舍停保码→逐字截——独立档置 bare 前曾吞
-        # 「bare 全码可放下」档（Soldier P1-1）；剥段后仍超时舍停
         # 先于截码（码=取票辨识信息，停X=中转判据次要；跨天括注
-        # 恒保到地板=误判当日达防线不动）
         trimmed = code
         if ("/" in code and trimmed
                 and _disp_dw(head + trimmed + tail_b) > 40):
             trimmed = code.split("/")[0]
         if _disp_dw(head + trimmed + tail_b) > 40 and " 停" in tail_b:
             tail_b = tail_b.split(" 停")[0]
-        # 舍经档（审校 P2-2 档序对齐）：停X（时长量化）让位后经X
         # （城市辨识）才让位——顺序与 KPI 行3 seg 链同律（丢停留时长
         # →丢经停城市→保时刻跨天）；「 停」split 天然保住前缀经X
         if (via and _disp_dw(head + trimmed + tail_b) > 40
@@ -3643,7 +3151,6 @@ class Alerter:
             tail_b = tail_b.replace(f" {via}", "", 1)
         while trimmed and _disp_dw(head + trimmed + tail_b) > 40:
             trimmed = trimmed[:-1]
-        # 半截码回退（r257 备案②）：截点两侧都是字母数字=切在码段中
         # （「川航3U8」形，真函数网格实证）——三十一§2 token 边界律
         # 投影：整 token 丢弃优于半截噪音，回退到该段起点（全字母数字
         # 码=裸航班号行整码丢弃，价格+时刻+跨天地板恒落位不受影响）。
@@ -3659,19 +3166,15 @@ class Alerter:
                 _i -= 1
             trimmed = code[:_i]
         bare = (head + trimmed + tail_b).replace("  ", " ")
-        # 命中行保码终档（审校 P2-1，Soldier M-1 收域）：🔥 行=可出
         # 手行，告警 desp 的 hits 区 seg 行已单独承载时刻+跨天+停
         # （hit_rows 源自 hits 全集）——bare 在病理组合（4 位价×跨天×
         # 六字码）下截码乃至整码丢弃=读者知价不知班（图挂日文本=
-        # 明细唯一载体，跨天班 TOP5 曾两行无航班号）。启用域收口到
         # 「该行 ∈ hits」（in_hits，_top3_blocks 按 best 指纹判定）：
         # hits 区每节只载 route-best 一行，TOP5 次优达标 🔥 行在消息
-        # 内无第二承载位，剥掉跨天=「19:55→01:25 被读成当日达」误判
         # 破口——非命中行改走 bare（跨天在 tail_b 恒保到地板，码由
         # 半截码回退/整码丢兜底）。
         # keep_cross=True（report 日报兜底语境）不启用：
         # 日报文本兜底区无 hits 段，跨天在该消息零第二承载位，剥掉
-        # =误判当日达回潮（跨天恒保到地板）。bare_mk 前置到 bare 之
         # 前：截码后的 bare 可能反而变短合规（码截空+跨天≈34 ≤40），
         # 保码档排在它后面就永远没机会；末档回 bare（截码自守恒
         # ≤40，bare_mk 带停X 超宽时兜底——无截守卫的形态不做末档）
@@ -3696,9 +3199,7 @@ class Alerter:
         hits = []
         for s in sections:
             # 达标判定用 _qual_price 口径（飞猪税垫，对齐 _collect_hits
-            # 与 multi 主路径）——直用展示价曾产「假达标」电话；
             # 元组带所属 s：多日期监控第 2+ 日期命中时，
-            # 链接日期/同价优选池用 per-hit 的 section（曾固定取首
             # section，跳转打开的是第一个日期的搜索页）
             if (route.alert_direct > 0 and s["best_direct"] is not None
                     and _qual_price(s["best_direct"])
@@ -3711,7 +3212,6 @@ class Alerter:
 
         route_txt = f"{route.from_name}→{route.to_name}"
         # 窄屏短格式：窗词面 dep_win_txt 单源（[:5] 截断同律；未达标/
-        # 已达标两处标题同消费，手抄双份曾是「改词必漏」残留——
         # Soldier M-1 收编，与过滤口径（strip 语义）同源）
         dep_win = dep_win_txt(route.dep_time_min, route.dep_time_max)
         # 详情链接同价优选（qunar→ctrip，与聚合链路同规则）：直飞/中转各按
@@ -3727,18 +3227,13 @@ class Alerter:
         view_d = _best_url(first["best_direct"])
         view_t = _best_url(first.get("best_transfer_mkt")
                            or first["best_transfer"])
-        # 宁缺勿错：qunar 硬编码兜底曾是全仓最后一处「挂羊头」
         # latent——未知/空平台 _build_view_url 返回 ""，链接壳改按需渲染。
         # view_d/view_t 不再互相兜底——跨类别兜底是「文案渠道
         # ≠落点渠道」的挂羊头变种（直飞链接落中转渠道页），违背自家律
-        chart_url = (self.round_charts or {}).get(
-            (route.from_code, route.to_code, first["date"]))
-        chart_md = f"![走势]({chart_url})\n\n" if chart_url else ""
 
         if not hits:
             # 主信息置顶：未达标状态 + 超线仪表条；TOP3 为次级明细。
             # 中转展示与主链路 KPI 同为行情口径（best_transfer 是合规
-            # 筛选口径，两口径曾同屏打架）
             bd = first["best_direct"]
             bt = first.get("best_transfer_mkt") or first["best_transfer"]
             deltas = self._deltas(route, first["date"])
@@ -3747,7 +3242,6 @@ class Alerter:
                 return self._delta_txt(deltas, tag)
 
             # 价格词面 :.0f 单源自守（_fmt_brief/_fmt_flight_line 同族
-            # 收口末点）：float 价直达曾产「￥1950.7」；生产双取整门
             # 挡住不可达，纵深防御同律
             _pd = f"{bd['price']:.0f}" if bd else "-"
             _pt = f"{bt['price']:.0f}" if bt else "-"
@@ -3760,7 +3254,6 @@ class Alerter:
             desp += self._legend_line() + "\n\n"
             if route.alert_direct > 0 and bd:
                 _diff_d = bd['price'] - route.alert_direct
-                # 档位点与 _kpi_block 同式（本分支曾恒裸文本，
                 # 破线/擦边档在演示态与主链路两种语言）；点才粗（粗=档位
                 # 信号），超线默认态裸；仪表条同 撤达标行。
                 # 组 OR 单源（_tie_any_ok，直飞无 _tie_rows 回落本体）
@@ -3802,21 +3295,11 @@ class Alerter:
                 desp += (_fit_line(_forms_t[0] + _delta_txt("transfer"),
                                    fallbacks=_forms_t, bold=_qt) + "\n\n"
                          + (f"{_g}\n\n" if _g else ""))
-            desp += chart_md
-            table_md = self._flights_table_md(route, sections)
-            if table_md:
-                # 收口：明细图成功不出文本比价（跳转文案才用
-                # 文本；总表 PNG 已含三列比价且渠道链完整不截断）；
-                # 各渠道最低行情也撤入图内子节，文本只留运维行
-                desp += table_md
-                desp += self._channel_ops_lines(sections)
-            else:
-                desp += self._top3_blocks(route, sections)
-                # 图挂：行情退回文本兜底（信息不能跟图一起消失）
-                desp += self._channel_market_lines(sections)
-                desp += self._channel_ops_lines(sections)
+            desp += self._top3_blocks(route, sections)
+            # 图挂：行情退回文本兜底（信息不能跟图一起消失）
+            desp += self._channel_market_lines(sections)
+            desp += self._channel_ops_lines(sections)
             # 兜底查价入口（收编 _ensure_jump_link 单源——multi
-            # 版有判定而本版整段缺失，窗口全空+图挂+表挂曾整条零可点链接）
             desp = self._ensure_jump_link(desp, route, first)
             # 未达标心跳退避（与 multi 主路径同闸同语义）
             if not self._prev_hit and not self._heartbeat_gate():
@@ -3828,7 +3311,6 @@ class Alerter:
         kind, f, th, s0 = hits[0]
         f0 = f   # 循环体会重绑定 f：尾部「查看详情」链接必须用首 hit 航班
         # 差额词走 gap_txt 单源（与聚合路径标题同语言）：手拼「≤」
-        # 曾让白名单外字符入正文、价格未 :.0f 曾出「￥1850.0」
         title = (f"🚨 已达标！{route_txt} "
                  f"{self._date_short(first['date'])}{dep_win}｜"
                  f"{kind}￥{f['price']:.0f} {gap_txt(f['price'], th, True)}")
@@ -3851,7 +3333,6 @@ class Alerter:
                            "> " + base_seg])
             plat_key = self._pref_platform(f, s_h.get("all_flights") or [f])
             plat_cn = self.plat_cn(plat_key)
-            # 差额文案与 multi 版共用 _low_txt（收口：本行曾漏
             # pad 条件恒挂「(税前)」假警示，两版分叉）
             low = _low_txt(f["price"], th, f.get("_platform"))
             _jump = self._build_view_url(route, s_h["date"], plat_key)
@@ -3866,13 +3347,9 @@ class Alerter:
                 tail = _fit_line(f"> {plat_cn} · {low}",
                                  fallbacks=[f"> {low}"])
             # 每行独立引用短块（\n\n 分隔）：PC 端单 \n 会把引用行粘成
-            # 一整段、`> ` 缩进丢失（钉钉渲染铁律）；首行套行宽守卫
+            # 一整段、`> ` 缩进丢失（消费端渲染铁律）；首行套行宽守卫
             # （超长航司名可破 40 半角，补）。粗体范围与
             # multi 版统一：仅「直飞 ￥N」档位信号，航班名不进粗体。
-            # `> ` 前缀入量纲（multi 版审校 P2-1 同律同修）
-            # 双名剥档（审查 P2-4 同步 multi 版）：「新海航｜金鹏航空
-            # Y87519」超宽曾整名直落地板（身份净失）——与 hits head
-            # 同款 fallbacks（剥营销名 A｜档 → 裸判据地板）；r286 P2-1
             # 联程剥档随 multi 版同步（镜像路径同轮盘点防词面漂移；
             # 本 legacy 路径生产不可达，行为由 multi 版行为钉罩住）
             _lg_base = f"> 🔥 **{kind} ￥{f['price']:.0f}**"
@@ -3890,17 +3367,9 @@ class Alerter:
             desp += (f"{head}\n\n"
                      f"{seg}\n\n"
                      f"{tail}\n\n")
-        desp += chart_md
-        table_md = self._flights_table_md(route, sections)
-        if table_md:
-            # 收口：明细图成功不出文本比价（跳转文案才用文本）；
-            # 各渠道最低行情撤入图内子节，文本只留运维行
-            desp += table_md
-            desp += self._channel_ops_lines(sections)
-        else:
-            desp += self._top3_blocks(route, sections)
-            desp += self._channel_market_lines(sections)
-            desp += self._channel_ops_lines(sections)
+        desp += self._top3_blocks(route, sections)
+        desp += self._channel_market_lines(sections)
+        desp += self._channel_ops_lines(sections)
         # 查看链接随达标航班实际渠道（同价多渠道优先去哪儿/携程）；
         # 未知平台空 URL：剥链接壳只出纯文本。f0=首 hit 航班（禁用循环
         # 尾值航班配 hits[0] 日期池——多 hit 时渠道与日期错配）
@@ -3911,52 +3380,30 @@ class Alerter:
             desp += f"[👉 在{_hit_cn}查看详情]({_hit_url})\n\n"
         else:
             desp += f"👉 在{_hit_cn}查看详情\n\n"
-        # 达标强提醒：@指定人（正文含 @手机号 才会高亮）。空段归一
-        # 同 multi 主路径（rstrip 后补段落级分隔，恒恰一个空段）
-        at_mobiles = None
-        if self.at_mobile:
-            at_mobiles = [self.at_mobile]
-            desp = desp.rstrip("\n") + f"\n\n@{self.at_mobile} "
         # desp 出口消毒单源（与 multi 主路径 _digest_payload 返回口
         # 同律）：本分支 desp 同嵌爬虫自由文本，下游三消费端（详情页
-        # 存档/_send_urgent→短信/主推）在存档前单点收口；title 同律
-        # （r242 审校 Minor-3：r236 只收了 desp——title 载体=route
+        # 详情页存档与主推在存档前单点收口；title 同律
         # 配置自由文本，存档页标题/主推/urgent 全链随本点收口）
         title = sanitize_desp(title)
         desp = sanitize_desp(desp)
-        # 详情页存档先行：Windows 弹窗 launch 直达（与 multi 主路径同闭环，
-        # 此路径弹窗点击曾无任何反应）
+        # 详情页存档先行：Windows 强提醒 launch 直达（与 multi 主路径同闭环，
         launch = self._archive_notify(title, desp)
-        # 回环 base_url 只供本机弹窗 launch：desp 追加该链接手机点必死链
+        # 回环 base_url 只供本机强提醒 launch：desp 追加该链接手机点必死链
         if launch and self._launch_public():
-            desp = _append_before_at(
-                desp, f"[📲 完整详情（点击直达）]({launch})")
-        # 通道失败浮出水面（教训）：失败警告进钉钉主推。
-        # 修雷：hits 是 4 元组，曾按 3 元解包——本分支一旦有
+            desp = (desp or "").rstrip("\n") + "\n\n" + f"[📲 完整详情（点击直达）]({launch})"
         # 达标 hit 整轮推送在发送前抛 ValueError 哑弹；per-hit section
-        # 同步对齐 hits 元组第 4 位（曾写死 sections[0]，复刻
         # 修过的「固定取首 section」病）
         # fresh_hits 上移（与 multi 主路径同门）：先算去抖再分发——
-        # _send_urgent 曾在去抖计算之前执行，2h 内持续达标每轮重拨。
-        # 本路径 hits 是 4 元组 (kind,f,th,s)，_phone_should_ring 说
-        # 5 元组 (route,s,kind,f,th) 语——按位桥接（直拼曾 ValueError
+        # 本路径 hits 是 4 元组 (kind,f,th,s)，_hit_is_new 说
         # 哑弹，tests/test_v1549_regress.py 钉守护）
-        fresh_hits = [h for h in hits if self._phone_should_ring(
+        fresh_hits = [h for h in hits if self._hit_is_new(
             (route, h[3], h[0], h[1], h[2]))]
-        # 持续达标档：hits 在而 fresh 空=首拨已响过的持续达标轮——
-        # 标题/正文头换 🔔（与 multi 主路径同语义，恒 🚨 曾像每轮首报）
+        # 持续达标档：hits 在而 fresh 空=已提醒过的持续达标轮——
         if hits and not fresh_hits:
             title = title.replace("🚨", "🔔", 1)
             desp = desp.replace("#### 🚨 已达标——可出手",
                                 _SUSTAIN_HEAD, 1)
-        if not self._send_urgent(title, desp,
-                                 [(route, s_h, kind, f, th)
-                                  for kind, f, th, s_h in fresh_hits],
-                                 launch=launch):
-            desp = _append_before_at(desp, URGENT_FAIL_NOTE)
-        sent = self.notifier.send(title, desp, at_mobiles=at_mobiles,
-                                  launch=(launch if self._launch_public()
-                                          else ""))
+        sent = self.notifier.send(title, desp, launch=(launch if self._launch_public() else ""))
         if sent:
             self.logger.info("[报告] 已推送达标报告: %s", title)
         # 风暴与电话同去抖（与 multi 主路径同门）：仅"新达标"才 3 连推，
@@ -3966,16 +3413,11 @@ class Alerter:
                 self.logger.info("[静默] %s–%s 免打扰时段，风暴连推跳过",
                                  self.quiet_start, self.quiet_end)
             else:
-                self._storm(title, desp, at_mobiles, launch=launch)
+                self._storm(title, desp, launch=launch)
 
-    def _storm(self, title: str, desp: str, at_mobiles, launch: str = ""):
+    def _storm(self, title: str, desp: str, launch: str = ""):
         import threading
         import time as _time
-        # 风暴复用主推文案前剥离「发送失败」警示行（单源 URGENT_FAIL_NOTE
-        # 的两种换行形态）——该行只描述主推当时的通道状态，+1min/+3min
-        # 重推仍带着会误导（通道或已自愈）
-        desp = desp.replace("\n\n" + URGENT_FAIL_NOTE, "").replace(
-            "\n" + URGENT_FAIL_NOTE, "")
         # 延迟表四档（60/180/300/480s）：webui 配置域已声明 max=5，
         # 表硬编码两档时 repeat>3 静默无效（配置域与实现失配——
         # storm_repeat 语义=总条数，切片上限随表长）
@@ -3987,7 +3429,6 @@ class Alerter:
                     ok = self.notifier.send(
                         _storm_title(n, self.storm_repeat, title),
                         _storm_desp(n, self.storm_repeat, desp),
-                        at_mobiles=at_mobiles,
                         launch=(launch if self._launch_public() else ""))
                     self.logger.info("[风暴] 第 %d 条提醒 %s", n, "已推" if ok else "失败")
                 except Exception as e:
@@ -4001,15 +3442,12 @@ class Alerter:
             d_th = (f"（线￥{route.alert_direct:.0f}）"
                     if route.alert_direct > 0 else "")
             # 多日期航线组头带日期段：两块「直飞最优
-            # TOP5」同题头曾只能靠价格猜归属（与 multi 主表 lbl 同款）
             d_tag = (f" · {s['date'][5:].replace('-', '/')}"
                      if len(sections) > 1 and s.get("date") else "")
             head = f"#### ✈️ 直飞最优TOP5{d_th}{d_tag}"
             if math.ceil(_dw_bold(head)) > 40:
-                # 加粗字模入模型（r295/r296 判例同律，r302 P2-1 对齐）：
                 # #### 标题按加粗渲染，_disp_dw 对数字密集标题低估 11%
                 # 膨胀（「线￥1900 · 9/9」形态 39 判过实超 41.08 泄漏窗）
-                # 5 位数阈值+多日期曾 41 半角超宽（推送审校 P2-2）：
                 # 线价下沉引用行（_section_title 两分支同律，信息守恒）
                 desp += f"#### ✈️ 直飞最优TOP5{d_tag}\n\n"
                 if route.alert_direct > 0:
@@ -4019,9 +3457,7 @@ class Alerter:
             if s.get("top_direct"):
                 for i, fl in enumerate(s["top_direct"], 1):
                     # 🔥 与明细表/_qual 同口径（_qual_price 含飞猪税垫）：
-                    # 展示价判定曾让飞猪税前价亮 🔥 而表图/明细不绿——
                     # 文字 TOP3 是图挂唯一兜底载体，恰是口径最易走样处。
-                    # tie 组 OR 单源（首成员超线而组内合规曾漏 🔥）；
                     # 补位行不参 🔥（_row_qual 单源，与总表图同律——
                     # 补位低价照亮 🔥=「可出手」指向过期价）
                     fire = "🔥 " if _row_qual(fl, route.alert_direct,
@@ -4029,7 +3465,6 @@ class Alerter:
                     # bare_mk 启用域=该行 ∈ hits（_collect_hits 同构：
                     # best 且 _qual_price ≤ 线）。hits 区每节只载 best
                     # 一行，TOP5 次优 🔥 行无第二承载位——跨天恒保
-                    # （审校 P2-1）。_dedup_tie 返新 dict，best 与
                     # TOP5 行对象不同源——按行指纹（码+时刻+跨天+价）
                     # 等值判定
                     in_hit = (bool(fire) and route.alert_direct > 0
@@ -4038,7 +3473,6 @@ class Alerter:
                               and _qual_price(s["best_direct"])
                               <= route.alert_direct)
                     # 🔥 放进列表项内（序号后）：前缀式会破坏 markdown 列表；
-                    # 行间 \n\n（推送审校 P1-1）：兜底区行间裸单 \n 在钉钉
                     # PC 粘段墙（十§1 渲染铁律，图挂日恰是明细唯一载体日）
                     line_txt = self._fmt_flight_line(fl, i, fire,
                                                      in_hits=in_hit)
@@ -4047,7 +3481,6 @@ class Alerter:
                 desp += "- 暂无数据\n\n"
             # 标题 ####（正文字号）；到达约束+达标线挪到下一行短引用
             # （标题行超 20 全角窄屏必折行）；前导 \n 随行间 \n\n 化退役
-            # （曾产三连空行）
             desp += f"#### 🔁 中转最优TOP5{d_tag}\n\n"
             if route.alert_transfer > 0:
                 desp += (f"> 仅当日/次日{route.transfer_arrival_max}前到 ｜ "
@@ -4059,7 +3492,6 @@ class Alerter:
                     fire = "🔥 " if _row_qual(fl, route.alert_transfer,
                                               route, True) else ""
                     # bare_mk 启用域同直飞版：∈hits（best_transfer
-                    # 指纹等值+_qual_price ≤ 线）才剥跨天（审校 P2-1）
                     in_hit = (bool(fire) and route.alert_transfer > 0
                               and s.get("best_transfer") is not None
                               and _row_is(fl, s["best_transfer"])
@@ -4073,9 +3505,7 @@ class Alerter:
             # 组尾空行不再追加（行间已 \n\n 化，组尾再追加即三连空行）
         desp += self._cross_compare(sections)
         # 各渠道最低行情行：调用方（图挂兜底分支）已显式追加
-        # _channel_market_lines/_channel_ops_lines——此处曾残留已删除的
         # _channel_overview 调用，图挂路径 AttributeError 整轮推送丢失
-        # （实锤，修复）
         return desp
 
     @classmethod
@@ -4105,7 +3535,6 @@ class Alerter:
             fs = sorted(byp.values(), key=lambda x: x["price"])
             save = fs[-1]["price"] - fs[0]["price"]
             # 小额差价（<30 元且 <1%）是渠道重摇噪音，不值得占版面——
-            # 「省￥21」与「省￥430」同权重曾淹没主档（降噪）
             if save < max(30, fs[0]["price"] * 0.01):
                 continue
             cands.append((save, fs, key[0]))
@@ -4182,7 +3611,7 @@ class Alerter:
         desp = f"#### ⚖️ 同班比价{(' · ' + label) if label else ''}\n\n"
         for save, fs, cdate in cands:
             best = fs[0]
-            # 超过 3 家只展示最低/最高两端：U+2026「…」在钉钉渲染成。。。；
+            # 超过 3 家只展示最低/最高两端：U+2026「…」在消费端渲染成。。。；
             # 中间渠道价在明细总表图里有完整链，不丢信息
             show = fs if len(fs) <= 3 else [fs[0], fs[-1]]
             # 舱位码标注（渠道覆盖低，有则标：Y 经济/J 公务/F 头等）
@@ -4214,8 +3643,6 @@ class Alerter:
             outlier = cls._outlier(fs)
             # 两行制语义分层（主/辅两档）：头行=航班身份+经停+结论（列表
             # 行不加粗：加粗=档位信号，比价头行非档位内容），辅行=价格链
-            # （全角空格缩进辅档）——单行塞全部曾在手机端把「￥60」结论
-            # 孤行折断（20 全角不受控折行实锤）。头行超宽才把经停下沉
             # 辅行；辅行超 40 依次降级：去舱位括注→「最低价 等 N 家」；
             # PC 不认单 \n：两行间必须 \n\n
             via_full = cls._via_txt(best) + (f" 停{lay}" if lay else "")
@@ -4234,10 +3661,8 @@ class Alerter:
                                 fallbacks=[f"　{chain_nc}", mini])
             # 头行终档守卫：经停下移后仍超宽（双航司长名「新海航｜
             # 海南航空HU7849」实发形态 45 半角）依次降级——去日期
-            # 标注→截航司名保航班号（中档）。地板档=仅结论（r326 推送
             # 审校勘注：_fm 命中时「航班号+结论」中档理论最宽 33/40 恒
             # 达标，末档按死档判据不可达、留作链尾恒达标兜底；_fm 缺席
-            # 时中末同串为有意冗余——注释曾误宣称「地板档=航班号+结论」，
             # 十六§14 自吞没族勘误）
             _fm = _RE_TAIL_FNO.search(name)
             head = _fit_line(
@@ -4254,7 +3679,6 @@ class Alerter:
         文本兜底：图成功时该信息已入总表 PNG「各渠道最低」子节（定律：
         无跳转文案一律入图；原段曾是定律最直接违反者且超宽无守卫）。"""
         desp = ""
-        # 多日期航线行前缀带日期短标（推送审校 P1-4）：sections 2+ 时
         # 两日期渠道价交错无主；单日期不带（零噪音常态不加状态标识律）
         _multi = len(sections) > 1
         for s in sections:
@@ -4267,7 +3691,6 @@ class Alerter:
             def _disp_price(p, _s=s):
                 # 排序键=本行将展示的值（tops 明细最低优先，缺则全线价）
                 # ——按 platform_mins 锚池排序时两池口径不同源会产出
-                # 「价高者在前」错序（r288 P3-1：携程锚池 2240<2300
                 # 排前、展示 2250>2240）
                 tops = (_s.get("plat_top3") or {}).get(p)
                 if tops:
@@ -4276,7 +3699,6 @@ class Alerter:
 
             _tops = []   # (cn, cn_full, pre, best)——同价合并候选（下方）
             for p in sorted(plats, key=_disp_price):
-                # 渠道名进预算：未知长平台键（病理形态）曾让前缀自身
                 # 超预算，整行恒破 40——cn 截到前缀预算内（「让前缀
                 # 自身进预算」，地板档恒达标律的取数侧）。limit 23=
                 # tops 分支整行恒达标约束：pre(2+cn+6)+brief 地板
@@ -4297,7 +3719,6 @@ class Alerter:
                     _tops.append((cn, _cn_full,
                                   f"- {_dpre}{cn} 最低 ", best))
                 else:
-                    # （推送审校 P2-2）：图挂兜底路径唯一漏网守卫
                     # （收口 _channel_ops_lines 时的同病漏网）——
                     # 长渠道名+长尾注可破 40 半角；短尾档「（全线价）」
                     # 保渠道+价格核心判据，解释性长注按重要性丢弃；
@@ -4310,7 +3731,6 @@ class Alerter:
                             fallbacks=[
                                 f"- {_dpre}{cn} 最低 ￥{v:.0f}（全线价）",
                                 f"- {_dpre}{cn} ￥{v:.0f}"]) + "\n\n")
-            # 同价合并（r289 P3-A）：五渠道同价是近实发轮常态，逐渠道
             # 5 行零增量复读（仅渠道名不同）——渠道维度无差异时合并
             # 单行「N渠道 最低 …」零信息损失，图挂日省 8-10 行噪音。
             # 合并条件=各渠道名无截断且 brief 逐字相等（渠道词面差异
@@ -4330,9 +3750,7 @@ class Alerter:
                 for cn, _cfull, pre, best in _tops:
                     # 前缀进预算（推送审校 P1）：brief 本体守卫
                     # 40 但拼「- {渠道} 最低 」后整行恒 44-48，图挂兜底轮
-                    # 20/2546 行全超（else 直出分支 P2-2 同病先修）
                     # 地板下限随价格词面（_brief_floor：8 是国内 5 位价
-                    # 标定值非常量律，r325 国际带 6 位价词面 9 半角）
                     desp += pre + self._fmt_brief(
                         best,
                         budget=max(self._brief_floor(best.get("price")),
@@ -4348,21 +3766,16 @@ class Alerter:
             missing = [p for p in self.platforms
                        if p not in (s.get("seen_plats") or [])]
             if missing:
-                # 与主链路「无数据渠道」同款行宽守卫（渠道多时整行曾
                 # 超 20 全角窄屏折行）；行间 \n\n 独立成段
                 heads = "⚠️ 本轮无数据渠道："
                 names = "、".join(self.plat_cn(p)
                                   for p in missing)
                 # else 段同走守卫（推送审校 P2）：5 渠道长名
-                # ≈44 半角直出曾超 20 全角窄屏折行失控；地板档
                 # （「(截)」半角括号 _dw 实值 4 半角〔推送审校
-                # P3-7 半角化在案〕；实况 5 渠道 names 最宽 30
                 # 半角 fallback 不可达，地板档自身恒 ≤limit 纪律在案）
                 desp += (heads + names if _dw(heads + names) <= 40
                          else heads + "\n\n> " + _fit_line(
                              names, limit=40 - _dw("> "),
-                             # 引用行前缀并入量纲（推送审校 P3-1）：
-                             # "> "+40 半角本体=42 曾绕过守卫；地板档
                              # 随限收紧 16×2+4=36 本体，+前缀 2=38
                              # =limit 恰满
                              fallbacks=[names[:16] + "(截)"])
@@ -4388,7 +3801,7 @@ class Alerter:
         破线，达标口径差异由 KPI 行 🎯/（行情价）注承担（相邻
         自解释，收口）。
         ok 参数保留（调用方传达标口径命中），不再影响颜色。
-        （▓░ 在钉钉会渲染成黑块，弃用；10 格 emoji 在钉钉窄屏必折行
+        （▓░ 在消费端会渲染成黑块，弃用；10 格 emoji 在推送窄屏必折行
         破坏完整性，实测 5 格稳定单行）"""
         if not threshold or price is None:
             return ""
@@ -4396,79 +3809,6 @@ class Alerter:
             # 颜色挂档位投影：改版日随 _TIER_TABLE 单源走，不漂移
             return TIER_EMOJI["mkt"] * bars   # 行情价破线（达标与否见 KPI 🎯/行情价注）
         return ""   # 超线默认态不占语义点：行1 差额百分比已表达幅度
-
-    def _flights_table_md(self, route: Route, sections: list) -> str:
-        """TOP 明细渲染成表格 PNG 直推（钉钉 markdown 不支持表格，
-        文字列表密度高可读性差）；生成/上传失败返回空由文字版兜底。"""
-        try:
-            from report import render_flights_table, upload_chart
-            rows = []
-            for s in sections:
-                for kind, key, th in (
-                        ("direct", "top_direct", route.alert_direct),
-                        ("transfer", "top_transfer", route.alert_transfer)):
-                    fs = []
-                    for f in s.get(key) or []:
-                        g = dict(f)
-                        # tie 组达标 OR（_tie_any_ok 单源，multi 版同律：
-                        # 全量 _transfer_ok 曾把衔接/直挂不达标的中转染绿）；
-                        # 补位行不参达标色（_row_qual 单源，与 multi 版
-                        # 同律——单航线图曾旁路回潮）
-                        g["_qual"] = _row_qual(g, th, route,
-                                               kind == "transfer")
-                        g["_th"] = th   # 表格图价格三档（擦边琥珀档）判定用
-                        fs.append(g)
-                    # plat_mins 只挂中转组尾（曾两组各挂一份同值重复，
-                    # 与 multi 版同型）
-                    meta4 = {"layover_min": route.transfer_layover_min,
-                             "arrival_max": route.transfer_arrival_max}
-                    if kind == "transfer":
-                        meta4["plat_mins"] = self._plat_mins_for(s)
-                    rows.append((kind, fs, None, meta4))
-            cands = self._fp_cands(sections, top_n=4)
-            if cands:
-                # 结构化行：明细总表按三列表格渲染（预拼 ⚖️ 字符串
-                # 曾在 PIL 里渲染成「口」方块）；组装单源 _compare_rows
-                # （日报 compare 组共用，防两端行结构漂移）
-                rows.append(("compare", self._compare_rows(cands)))
-            title = (f"{route.from_name}→{route.to_name} "
-                     f"{sections[0]['date'][5:].replace('-', '/')} 最优明细 TOP5")
-            bd = sections[0].get("best_direct")
-            bt = (sections[0].get("best_transfer_mkt")
-                  or sections[0].get("best_transfer"))
-            bits = []
-            if bd:
-                # 图内 summary 档位词单源（与 multi 总表/日报
-                # summary 同语言 kpi_tier_txt）：旧「直飞最低 ￥N（线￥N）」
-                # 无档位词，恰达线时图上读不出达标口径
-                _qd = (route.alert_direct > 0
-                       and _qual_price(bd) <= route.alert_direct)
-                bits.append(kpi_tier_txt(
-                    "直飞", bd['price'], route.alert_direct, _qd)
-                    if route.alert_direct > 0
-                    else f"直飞最低 ￥{bd['price']:.0f}")
-            if bt:
-                # 组 OR 单源（_tie_any_ok，与总表行/文本 KPI 同语言——
-                # 单判曾让遗留路径 tie 组三语言并存）
-                _qt = _tie_any_ok(bt, route.alert_transfer, route, True)
-                bits.append(kpi_tier_txt(
-                    "中转", bt['price'], route.alert_transfer, _qt)
-                    if route.alert_transfer > 0
-                    else f"中转最低 ￥{bt['price']:.0f}")
-            out = (f"{render_dir()}/flights_table_{_png_user_tag(self.user)}"
-                   f"{route.from_code}{route.to_code}"
-                   f"_{sections[0]['date']}.png")
-            render_flights_table(
-                rows, title, out, summary=" ｜ ".join(bits),
-                stamp_note="当轮+近6h补位")
-            url = upload_chart(out, None, self.logger, ih=self.image_host)
-            if url:
-                return (f"#### 📋 明细TOP {_TBL_HEAD_TIER}\n\n"
-                        f"![明细表]({url})\n\n")
-            self.logger.warning("[表格图] 上传失败，回退文字明细")
-        except Exception as e:
-            self.logger.warning("[表格图] 生成失败，回退文字明细: %s", e)
-        return ""
 
     @staticmethod
     def _trans_city(f: dict) -> str:
@@ -4506,9 +3846,7 @@ class Alerter:
         for p, tops in (s.get("plat_top3") or {}).items():
             if tops:
                 lo = min((f.get("price") or 0) for f in tops)
-                # 价格带单源（与曲线/列表同带；r325 走 price_band_ok
                 # scope-aware——国际行元素 intl 键即国际带）：异常值
-                # 宁缺勿错（9e9 兜底曾可入图直出，审查补；旧注释
                 # 「300–50000」与代码双失真一并收口）
                 if price_band_ok(lo, el=tops[0]):
                     out[p] = (lo, True)
@@ -4540,8 +3878,6 @@ class Alerter:
         sub = d_span + (dep_win or "")
         head = f"#### ✈️ {from_name}→{to_name}"
         if math.ceil(_dw_bold(head)) > 40:
-            # 末档城市名本体超宽逐侧逐字截（审校 P2-2：长自定义名
-            # 极端形态标题行 60/40 曾不受控）——两侧均分预算（6 半角
             # 地板防负），裁剪房按加粗投影扣（地板档产出同样过投影
             # 预算），截尾不加省略号（U+2026 禁令），完整名见
             # 正文小节/控制台；日期/时段窗在引用行不受扰
@@ -4555,9 +3891,7 @@ class Alerter:
                         break
                     out.append(ch)
                     w += cw
-                # 剥未配对「（」（推送审校 P2-1）：逐字截可停在括号
                 # 对中间产出「乌鲁木齐（地窝」半截括号——剥档判据计数
-                # 式（开>闭即从末个开括号连残段剥，r250 P2-1r）：
                 # 「末个（右侧有任一）即 break」在双层开括号名（北京
                 # （首都（T3）区）形）跨「内闭外开」窗早停，外层开括
                 # 号悬垂；现实单层形态平衡时循环体一次不进零回归
@@ -4572,7 +3906,7 @@ class Alerter:
         """头部图例行（两条 digest 链路共用，提取——两处各自
         拼接曾触发措辞分叉）：🎯 基座 + 档序与判定梯度同向（🟩破线→
         🟨擦边→超线），超宽从末段逐段丢（手机引用行 ~20 全角宽，
-        钉钉折行断点不受控；日期不进图例——标题/小节已有）。
+        消费端折行断点不受控；日期不进图例——标题/小节已有）。
         基座压缩留缓冲：原「⏱ HH:MM 空」恰满 40 半角零
         缓冲，任何基座变化即静默丢末段——去 ⏱ 后空格得 39，留 1。
          换四档正名短词面：🎯真达标 + 超线=37/40，缓冲反增 2
@@ -4600,7 +3934,7 @@ class Alerter:
     @classmethod
     def _fmt_brief(cls, f: dict, budget: int = 40) -> str:
         """渠道速览单条（图挂时的文本兜底路径）：类别 + 航班 + 时刻；
-        整行套 _fit_line 守卫（裸拼中转行可超 40 半角、钉钉窄屏
+        整行套 _fit_line 守卫（裸拼中转行可超 40 半角、推送窄屏
         折行断点不受控，收口）——降级链逐级剥停留/时刻保价格。
         价格不加粗：加粗=档位信号，兜底行情行非档位内容。
         budget=整行预算：消费点拼「- {渠道} 最低 」前缀后
@@ -4613,7 +3947,6 @@ class Alerter:
         价格词面 :.0f 单源自守（r242 Minor-1 家族收口）：float 价
         直达曾产「￥12345.0」且地板档超预算。"""
         cross = f.get("crossDayDesc") or ""
-        # 日历最低价行时刻诚实留空（r333 P2-1，_fmt_flight_line 同律
         # 单源判据）：时刻双空=「→ 当日达」假骨架整段缺席，兜底链直落
         # 名字档（地板价恒达标），四消费点随本单源自动收敛
         _dep_t = str(f.get("depTime") or "").strip()
@@ -4622,7 +3955,6 @@ class Alerter:
         arrive = ((f"{f['arrTime']}（{cross}达）" if cross
                    else f"{f['arrTime']} 当日达") if _has_t else "")
         # 中档跨天辨识注（档序律：跨天=决策级辨识信息最后才丢——读者
-        # 按到达时刻误判当日达是决策级误读；「当日达」是冗余装饰随
         # 中档剥，跨天注不陪葬）。紧凑半角括注贴时刻：实测可达带=
         # 短码/低价行（3U33 级 39/40）；六字码常态 43/40 恒超按链剥
         # 至裸时刻（与旧行为逐字等价），地板价格恒落位
@@ -4642,8 +3974,6 @@ class Alerter:
             _fb = [f"￥{f['price']:.0f} 中转{f['name']} "
                    f"{f['depTime']}→{mid_arr}"]
             if cross:   # 中档剥 arrive 尾注档（「 当日达」/「（cross达）」
-                        # 7 半角）：复用 arrive 曾令常规行恒 41/40 直落
-                        # 末档，兜底行时刻永远进不了文本（推送审校 P2-1）
                 _fb.append(f"￥{f['price']:.0f} 中转{f['name']} "
                            f"{f['depTime']}→{f['arrTime']}")
             _fb += [f"￥{f['price']:.0f} 中转{f['name']}",
@@ -4659,7 +3989,7 @@ class Alerter:
         line = f"￥{f['price']:.0f} 直飞{f['name']}{stop} {f['depTime']}→{arrive}"
         _fb = [f"￥{f['price']:.0f} 直飞{f['name']} "
                f"{f['depTime']}→{mid_arr}"]
-        if cross:   # 中档剥尾注，同 P2-1（跨天行前置紧凑注档见上）
+        if cross:
             _fb.append(f"￥{f['price']:.0f} 直飞{f['name']} "
                        f"{f['depTime']}→{f['arrTime']}")
         _fb += [f"￥{f['price']:.0f} 直飞{f['name']}",
@@ -4720,7 +4050,6 @@ class Alerter:
         1520 分钟停留被补到 7 小时全程的当日链上（停留>全程，物理不可能）。
         跨天写法仍不可入指纹（渠道写法不一致：qunar '+1天' vs ctrip ''，
          上线以来一条未补过的根因），由 arrDate 承担跨天区分。"""
-        from core.flightnorm import fmt_dur
         groups = {}
         for f in flights:
             if f.get("transCity"):
@@ -4818,7 +4147,6 @@ class Alerter:
                 for r in rows:
                     if not r.get(field):
                         # shareAirline/shareCarrier 补全环内互斥（审查
-                        # P2-3）：非共享行的段承运名（「南航|东航」）补到
                         # 共享行会与其 shareCarrier 拼出
                         # 「共享·南航|东航川航3U1599」混淆词——收方已有
                         # 对应键即不补（渲染门只防同源两键同屏，
@@ -4855,7 +4183,6 @@ class Alerter:
         if lay_min > 0:
             if not isinstance(lm, int) or lm <= 0 or lm < lay_min:
                 return False
-        # 最长衔接（r342）：已知且超限才剔；衔接未知不放行也不误杀
         # （fail-open——上限是舒适度偏好，不等于安全最低线）
         if lay_max > 0 and isinstance(lm, int) and lm > lay_max:
             return False
@@ -4889,7 +4216,6 @@ class Alerter:
             ok = self._push_flight(route, date, f, category, threshold,
                                    last, pool_size, src_platform, pool=pool)
             if ok and self.storage:
-                # 去抖基准与判定同口径存 eff：曾存页面价，飞猪税垫差
                 # 恒被 `_should_push` 视作「涨 ￥100」幻影重推
                 # （push_rise_min=50 必触发）；pad 常量时 eff 差=页面价差，
                 # _push_flight 涨跌文案不失真
@@ -4905,8 +4231,6 @@ class Alerter:
             if cross:
                 arrive_txt += f"（{cross}到达）"
         else:
-            # 日历薄行无具体航班时刻（r53 推送链审计 G1：空串曾出
-            # 「起降： → 」悬垂箭头直出——r333 修复族第五漏网点）
             arrive_txt = "日历最低含税价（无具体航班时刻）"
         emoji = "✈️"
         diff_txt = ""
@@ -4937,7 +4261,6 @@ class Alerter:
         )
         if self._trans_city(f):
             # 「经哪+停多久」是达标判据：配对门走 _trans_city 单源
-            # （占位行走经停词面时停留同取 stopTimeT，审查 P2-2）；
             # 全程时长缺省整段省略（不直出 ?）
             via = self._via_txt(f)
             lay = str((f.get("layoverT") if self._trans_city(f)
@@ -4949,7 +4272,6 @@ class Alerter:
                      + (f"（全程{dur}）" if dur else "") + "\n\n")
         # 价格值不加粗：加粗=档位信号，旧路径无档位点，
         # 粗价格稀释扫读梯度；:.0f 与全库价格格式统一。
-        # 价格行走 _fit_line（审校 P2-3）：去抖涨跌注在场曾 47/40
         # （全链唯一没走守卫的动态行）；降级链尾地板档=裸价格判据
         # （守卫链尾恒达标律）
         _pbase = f"**价格**：￥{f['price']:.0f}（线￥{threshold:.0f}）"
@@ -5011,15 +4333,11 @@ class Alerter:
         不出价，登录态直达真列表。渠道入口再摆动，切换前先复核
         目标页壳对真人在线（双向同律）。"""
         from urllib.parse import quote as _q
-        # 城市名归一：曾直用 route 原文——用户非规范写法时
         # 用户搜索词 ≠ 爬虫搜索词（爬虫侧统一 CITY_NAME.get(code)），
         # 页面行情与推送价有差=所见非所点。三字码统一大写（爬虫全
-        # .upper()，config 小写码曾失配）
         try:
             from crawlers.qunar import QunarCrawler as _QC
             from core.intl import INTL_CITY_NAME as _ICN
-            # 城市名链与爬虫同参（r326 A4 收口）：国内字典→国际字典→
-            # 航线名（ctrip 爬虫 _entry_url 同位参数同链，出链名曾只查
             # 国内字典让国际码回退航线原文机场全名）
             fn = (_QC.CITY_NAME.get(route.from_code.upper())
                   or _ICN.get(route.from_code.upper())
@@ -5034,9 +4352,7 @@ class Alerter:
         from core.intl import is_intl_route as _intl_route
         if platform == "ctrip":
             # 与 crawlers/ctrip.py URL_TPL 同参：缺 dcityName/acityName 时
-            # taro 页需按三字码反查，渠道改版即空列表（同型事故预防）。
             # 国际航线走 from=outer 国际壳（URL_TPL_INTL 同参同源）——
-            # 国内壳喂国际三字码=页面反查失败（r325 爬虫侧已迁而出链
             # 单源未随扩的同型挂羊头面）。R44c 同源随修：爬虫入口已
             # 机场→城市归并（日历端点 arriveNewCityCode 城市级键），
             # 视图链同步归并（NRT→TYO），名仍展示位不动
@@ -5044,7 +4360,6 @@ class Alerter:
             if _intl_route(fc_up, tc_up):
                 from core.intl import airport_city_code as _apcity
                 _fc_v, _tc_v = _apcity(fc_up), _apcity(tc_up)
-                # r360 取数与出链同源：PC 国际列表 batchSearch 是国际
                 # 航班维度的真源（H5 只出日历），深链必须指到能看见
                 # 航班列表的页面，否则用户点开所见非所采
                 return ("https://flights.ctrip.com/online/list/"
@@ -5058,9 +4373,7 @@ class Alerter:
                 f"&acity={_tc_v}&acityName={tn}&ddate={date}"
             )
         if platform == "tongcheng":
-            # r390 反证：同程国际 book1 **在无痕会话一律 302 到
             # m.ly.com/passport/login.html**（手机/桌面 UA 均然），读者点开
-            # 看到的是登录页而不是价格。r384 曾据一次"匿名可出价"改为出链，
             # 那次实测复用了带 cookie 的上下文，样本不成立——已回退。
             # 按"宁缺勿错"：国际不给链接（消费端真值门剥壳只出文本），
             # 与途牛先例一致。可替代的入口（iflight / ft/touch/index）anon
@@ -5068,7 +4381,6 @@ class Alerter:
             if _intl_route(fc_up, tc_up):
                 return ""
             # 与 crawlers/tongcheng.py URL_TPL 同参：book1 页缺中文城市名
-            # 参数（fromCity/toCity/acn/dcn）时曾不出列表——挂羊头预防
             return (
                 "https://m.ly.com/ft/touch/book1"
                 f"?date={date}&childticket=0,0&an=1&cn=0&baby=0"
@@ -5087,14 +4399,12 @@ class Alerter:
             # 点开=列表壳软着陆（R38 匿名 1999 实证），登录用户直达
             # 真列表
             if _intl_route(fc_up, tc_up):
-                # r390 取证：该 H5 深链在**匿名与已登录两种会话**下都出不了价
                 # （匿名「查询超时，请点击按钮重试」；登录 profile 直接弹
                 # 登录/注册浮层）。读者点开是死页 —— 宁缺勿错，不给链接。
                 return ""
             # PC 版单程列表页（crawlers/qunar.py PC_URL_TPL 同参）：爬虫
             # 主路径已迁 PC wbdflightlist，链接同源迁移。H5 列表页对
             # 匿名已上登录墙、登录态接口仍风控=死形（禁复活钉在案）；
-            # 2026-10-10 起 PC 单程页 302 回 www.qunar.com 促销聚合，
             # 原页深链改指 H5（m.flight）列表页；与爬虫 URL_TPL 同参。
             # H5 匿名不出价（实测返回 0 条），登录态直达真列表。
             return (
@@ -5108,7 +4418,6 @@ class Alerter:
             # 由页内 JS 完成查询）。旧实现按「XHR 端点」判空，导致
             # 150 条真实国际明细全部无原页可溯源。
             if _intl_route(fc_up, tc_up):
-                # r390 取证：该落地页无论匿名/登录、手机/桌面 UA 都停在
                 # 「正在加载中……」且从不发出航班查询请求（仅埋点）——
                 # 读者点开永远看不到价。宁缺勿错，不给链接。
                 return ""
@@ -5118,7 +4427,6 @@ class Alerter:
                 f"?deptDate={date}&isGo=0"
             )
         if platform == "fliggy":
-            # r326 A1 同源收口（渠道日历 url 字段同形实证）：国际取数
             # 按城市码收（airport_city_code 归并 NRT→TYO，crawlers/
             # fliggy.py L341 同链），人用落地页=ie/ 国际壳；国内壳喂
             # 机场码=isValid=false 静默空数据死形（report_fliggy.md
@@ -5139,7 +4447,6 @@ class Alerter:
                 f"&depDate={date}&depCityName={fn}&arrCityName={tn}"
             )
         # 未知平台不再静默落飞猪 URL（链接落点与文案渠道一致，挂羊头
-        # 曾让「在途牛查看」点开飞猪）：宁缺链接勿给错链，调用方对
         # 空 URL 跳过链接只出纯文本
         return ""
 
@@ -5168,8 +4475,7 @@ def _ensure_jump_link(desp: str, route, section: dict,
     if not url:
         return desp
     # 文案带平台名：优选落点非 qunar 时「打开渠道
-    # 查价」曾让读者猜是哪家的链接。
     # 前置剥尾换行：desp 尾 \n\n 后再拼 \n 产三连换行
-    # （钉钉折叠为空白段）
+    # （消费端折叠为空白段）
     cn = Alerter.plat_cn(plat)
     return desp.rstrip("\n") + f"\n\n[→ 打开{cn}查价]({url})\n\n"

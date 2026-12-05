@@ -47,9 +47,8 @@ def _sec_dual():
 def test_heartbeat_slim_dual_class_price_survives():
     """P1-1：双类在场超宽轮，价格判据必须存活（中间档）。"""
     a = Alerter(_LOG, storage=None, digest=True)
-    a.round_charts = {}
     p = a._digest_payload([(_route(), _sec_dual())],
-                          fresh=False, with_tables=False)
+                          fresh=False,)
     d = p["desp"]
     assert "直飞 ￥1950" in d, f"直飞价全灭（裸身份行）: {d[:300]}"
     assert "￥" in d.split("\n\n> ")[1].split("\n")[0] if len(
@@ -60,9 +59,8 @@ def test_heartbeat_slim_dual_class_fallback_order():
     """P1-1 档序：全行→双价→直飞价→裸身份——剥新鲜度先于剥中转
     （新鲜度是次要信号，双价并存优先）。"""
     a = Alerter(_LOG, storage=None, digest=True)
-    a.round_charts = {}
     p = a._digest_payload([(_route(), _sec_dual())],
-                          fresh=False, with_tables=False)
+                          fresh=False,)
     d = p["desp"]
     body = [ln for ln in d.splitlines() if "上海→乌鲁木齐" in ln]
     assert body, d[:300]
@@ -78,7 +76,6 @@ def test_hits_head_bold_margin():
     """P2-1：hits head 判定收 39（加粗膨胀 ≤1 安全余量）——恰卡
     形态（实发 09-30 样本）粗字模投影下不超 40。"""
     a = Alerter(_LOG, storage=None, digest=True)
-    a.round_charts = {}
     r = _route()
     sec = {"date": "2026-09-25",
            "best_direct": {"price": 1773,
@@ -86,8 +83,7 @@ def test_hits_head_bold_margin():
                            "depTime": "19:55", "arrTime": "01:25",
                            "_platform": "qunar"},
            "best_transfer": None, "seen_plats": ["qunar"]}
-    p = a._digest_payload([(r, [sec])], fresh=True,
-                          with_tables=False, with_charts=False)
+    p = a._digest_payload([(r, [sec])], fresh=True)
     hits = [ln for ln in p["desp"].splitlines()
             if ln.startswith("> 🔥")]
     assert hits, p["desp"][:400]

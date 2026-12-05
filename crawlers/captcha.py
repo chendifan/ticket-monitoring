@@ -3,7 +3,6 @@
 
 边界先写在最前面（这条不能含糊）
 --------------------------------
-**图像型题目默认自动做，行为型题目由开关决定**（r1063 T21 起）：
 
 ============================  ============================================
 类别                           为什么能做 / 为什么不做
@@ -19,19 +18,11 @@ reCAPTCHA/点选/人脸）           频谱、停顿分布）→ **不纳入自�
 
 依赖策略
 --------
-**系统 OCR 是零依赖底座；开源识别库是可选增强。**
 
-* 本机已有 OpenCV + numpy + PIL，加上项目自带 ``core.android.ocr``
-  （Windows.Media.Ocr）——「cv2 预处理 + 系统 OCR」是验证码识别里最经典
-  且零成本的一档：原图直接喂 OCR 常常读不出（字号小、有噪点、有干扰线），
-  先灰度化 → 放大 2–3 倍 → Otsu 二值化 → 中值滤波去噪，命中率明显不同
-  （实测 48px 字体一次读全 ``3 + 7 = ?``）。
-* **`ddddocr` 已接入**（装在 `_vendor/`，不进 requirements）：它对字符型
-  验证码通常明显强于系统 OCR。``read_text`` 会两个后端各读一次、取更长
-  的那个；没装时自动退回系统 OCR，功能不中断。
-  ``backend_name()`` 可查当前实际走哪个后端。
-* 模型类后端（easyocr / paddleocr）继续复用同一个接缝：装进 `_vendor/`
-  就会被选中，不需要改这里。
+**ddddocr 是唯一识别后端**（装在 `_vendor/`，不进 requirements）。
+它对字符型验证码最实用；没装时 `read_text` 返回空串，调用方降级为停手。
+`backend_name()` 可查当前实际走哪个后端。
+
 
 边界：上面这些库全部只对**本地图片**做字符识别，不把会话或账号交给任何
 外部服务。外部打码平台默认**不接**（会把验证码图与上下文交给第三方，是隐私/会话边界问题，
@@ -88,7 +79,6 @@ class Kind:
     def solvable(self) -> bool:
         """这道题**当前环境**能不能自动做。
 
-        r1063 T21：点选题也算可解——但只在**图像检测后端可用**时才算：
         没有检测模型就无从知道点哪儿，此时如实返回 False（降级为识别→记账
         →停手），而不是"假装可解"然后在页面上瞎点（瞎点会把风控分自己拉高）。
         """
@@ -97,7 +87,6 @@ class Kind:
         if self.name == "click":
             _det = _det_backend() is not None
             if not _det:
-                # 记账（r1063 T60）：点选题"降级为停手"必须看得见，
                 # 否则用户以为系统没能力解点选，而不是"缺一个后端"。
                 try:
                     from core import degraded as _dg
@@ -170,16 +159,9 @@ def _ddddocr():
 
 
 def backend_name() -> str:
-    """当前文字识别走哪个后端（``ddddocr`` / ``windows-ocr`` / ``none``）。"""
-    if _ddddocr() is not None:
-        return "ddddocr"
-    try:
-        from core.android import ocr
-        if ocr.available():
-            return "windows-ocr"
-    except Exception:
-        pass
-    return "none"
+    """当前文字识别走哪个后端（``ddddocr`` / ``none``）。"""
+    return "ddddocr" if _ddddocr() is not None else "none"
+
 
 
 def _read_with_ddddocr(png: bytes) -> str:
@@ -251,7 +233,6 @@ def slide_match(png: bytes, bg_png: bytes = None):
     同色系/有噪点"的图更稳，而我们的边缘法对"两条强边"最稳——两者互补。
     """
     try:
-        import ddddocr  # type: ignore
         if not _DDDDOCR_TRIED[0]:
             _ddddocr()
         det = _DDDDOCR.get("slide")
@@ -271,7 +252,6 @@ def classify_kind(html: str = "", text: str = "") -> Kind:
     if not blob.strip():
         return Kind("unknown", 0.0, ["空页面"])
 
-    # 点选题先判（r1063 T21）：它是**图像定位题**，不是行为题——装得起检测后端
     # 就自动试；装不起就如实说"缺后端"。
     click = [m for m in _CLICK_HINT if m.lower() in blob]
     if click:
@@ -329,9 +309,8 @@ _NUM = r"\d+(?:\.\d+)?"
 _OP = r"[+\-*/]"
 
 # **OCR 把运算符认成别的字形**时的纠正表（只在正常解析失败后才用）。
-# 来源不是想象，是 2026-11-04 的实测：`ddddocr` 没装、后端退到
 # `windows-ocr`，拿一张写着 `3+7=?` 的图喂进去，回来的是 **`3爷7=`**
-# —— `+` 被认成了"爷"。这条不修，App 侧"算式在图里"的兜底就是空气。
+# —— `+` 被认成了"爷"。这条不修，OCR 读回来的算式就没法用。
 #
 # 只在**第一次解析失败**时才启用，因此正常输入完全不受影响；
 # 认不出来的字符一律不猜（宁可放弃，也不要把错答案喂进验证框——
@@ -473,26 +452,9 @@ def preprocess(png: bytes, scale: float = 3.0) -> bytes:
         return png
 
 
-def _ocr_once(png: bytes) -> str:
-    try:
-        from core.android import ocr
-        words = ocr.ocr_words(png) or []
-    except Exception:
-        return ""
-    parts = []
-    for w in words:
-        if isinstance(w, dict):
-            t = str(w.get("t") or w.get("text") or "")
-        else:
-            t = str(w)
-        if t:
-            parts.append(t)
-    return "".join(parts).strip()
-
-
 def read_text(png: bytes, bbox=None, *, scale: float = 3.0,
               crop: bytes = None) -> str:
-    """图 → 文本（走项目自带的 Windows OCR）。读不到返回空串。
+    """图 → 文本（ddddocr）。读不到返回空串。
 
     **关键策略：原图与预处理图各读一次，取更长的**。预处理对"细笔画"有损伤，
     原图对"小字号/低对比"读不出——两者互补。实测 ``AB12`` 只有原图读得出，
@@ -516,15 +478,9 @@ def read_text(png: bytes, bbox=None, *, scale: float = 3.0,
             raw = buf.getvalue()
         except Exception:
             pass
-    a = _ocr_once(raw)                       # 原图
-    b = _ocr_once(preprocess(raw, scale=scale))   # 预处理图
-    win = a if len(a) >= len(b) else b
-    # 可选后端优先：ddddocr 对"字符验证码"通常明显强于系统 OCR。
-    # 只在它**读出了东西**时才采用，否则保留系统 OCR 的结果。
-    d4 = _read_with_ddddocr(raw)
-    if len(d4) >= len(win) and d4:
-        return d4
-    return win
+    a = _read_with_ddddocr(raw)                            # 原图
+    b = _read_with_ddddocr(preprocess(raw, scale=scale))  # 预处理图
+    return a if len(a) >= len(b) else b
 
 
 def clean_answer(text: str, *, digits_only: bool = False) -> str:
@@ -667,7 +623,6 @@ def attempt(page, plat: str, config: dict = None, *, kind=None,
     不同类别各记一套会让"失败 2 次拉黑"互相抵消。
     """
 
-    # 族开关（r1063 T56）：pacing 会先问一次，但直接调用 attempt() 的地方也要认，
     # 否则「关了还在解」只在部分路径上成立。
     try:
         from core.strategy_params import switch_on as _sw
@@ -709,7 +664,6 @@ def attempt(page, plat: str, config: dict = None, *, kind=None,
     # 「点选 / 滑块」都不需要答案输入框：先处理这两类，再去找输入框。
     # 顺序错了就等于能力不可达（点选题没有 input，old code 会在这里 return）。
     if k.name == "click":
-        # ── 点选题（r1063 T21）：检测 → 按语序（左→右）依次点击 ──────────
         # 不猜、不瞎点：检测不出目标就直接记一次失败并交回上层，
         # 因为"多点一个"在多数实现里立刻判错，反而把风控分拉高。
         if not _on(_pval("captcha_solve.click", str(plat or ""),
@@ -720,7 +674,6 @@ def attempt(page, plat: str, config: dict = None, *, kind=None,
         try:
             shot = page.screenshot(full_page=False) or b""
         except Exception as _se:
-            # 记账（r1063 T61）：没有截图就没有识别输入——这不是"没检测到目标"，
             # 而是"根本没拿到图"，两者的处理完全不同（后者该去查页面/设备）。
             try:
                 from core import degraded as _dg
@@ -826,131 +779,10 @@ def attempt(page, plat: str, config: dict = None, *, kind=None,
         logger.info("[%s] %s验证：%s", plat, k.name, rep["detail"])
     return rep
 
-
-def dump_texts(xml) -> str:
-    """把 uiautomator dump 里各节点的 `text` / `content-desc` 拼成纯文本。
-
-    为什么必须有这个（2026-11-04 实测）：`solve_arithmetic` 为了躲 OCR 把
-    `?` 认成 `0` 的坑，会**在第一个 `=` 处截断**。而 dump 里每个属性都是
-    `name="value"`，全文第一处 `=` 在 `<?xml version="1.0"` —— 于是整段被截成
-    一行声明，算式永远抠不出来：
-
-        solve_arithmetic(整段 dump) = None      ← App 侧算数题因此从没解出来过
-        solve_arithmetic(纯题面)   = 10
-
-    取纯文本再喂给它，截断规则才回到它设计时的语境。
-    """
-    parts = []
-    for a in _nodes(xml):
-        for key in ("text", "content-desc"):
-            v = str(a.get(key) or "").strip()
-            if v:
-                parts.append(v)
-    return " ".join(parts)
-
-
 def _answer_arithmetic(text: str) -> str:
-    """从"题面"里算出答案。既吃纯文本，也吃整段 uiautomator dump。
-
-    顺序不能反：纯文本先试（PC/H5 走的路，语义最干净），
-    失败再从 dump 的 text/content-desc 里拼——**直接把 dump 原文喂给
-    `solve_arithmetic` 一定返回 None**（见 `dump_texts` 的实测说明）。
-    """
+    """从题面里算出答案（纯文本）。"""
     v = solve_arithmetic(text)
-    if v is None:
-        v = solve_arithmetic(dump_texts(text))
     return "" if v is None else str(v)
-
-
-# ---------------------------------------------------------------------------
-# 统一处理器（挂到 crawlers.challenge 的接缝上）
-# ---------------------------------------------------------------------------
-# ---------------------------------------------------------------------------
-# App 侧：从 uiautomator dump 里选「答案输入框」和「提交按钮」
-# ---------------------------------------------------------------------------
-# dump 的属性名带连字符（`resource-id`），所以属性正则**必须允许 `-`**；
-# 只写 [\w:]+ 会把 `resource-id="x"` 解析成 key=`id` —— 静默丢字段，
-# 然后选择器"看起来找不到输入框"，而实际是解析器瞎了。
-_NODE = re.compile(r"<node\b([^>]*?)/?>", re.S)
-_ATTR = re.compile(r'([A-Za-z0-9_:.$-]+)="([^"]*)"')
-_BOX = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
-
-# resource-id 里的这些词强指向"这是要填的框"
-_EDIT_HINT = ("edit", "input", "code", "captcha", "verif", "answer", "text")
-# 提交按钮文案（找到才点，找不到不瞎点：很多题输入完自动提交）
-_SUBMIT_TEXTS = ("提交", "确定", "确认", "验证", "立即验证", "完成", "登录")
-
-
-def _nodes(xml):
-    """把 dump 里的 node 解析成 dict 列表，附带中心点（坐标全在这里算）。"""
-    out = []
-    for m in _NODE.finditer(str(xml or "")):
-        a = dict(_ATTR.findall(m.group(1)))
-        b = _BOX.search(a.get("bounds") or "")
-        if not b:
-            continue
-        x1, y1, x2, y2 = (int(x) for x in b.groups())
-        if x2 <= x1 or y2 <= y1:      # 零尺寸节点不可点
-            continue
-        a["_cx"] = (x1 + x2) // 2
-        a["_cy"] = (y1 + y2) // 2
-        out.append(a)
-    return out
-
-
-def find_input_box(xml):
-    r"""返回答案框中心坐标 (x, y)，找不到返回 None。
-
-    **旧写法是致命错误**（2026-11-04 复查）：
-
-        re.search(r'text="([^"]*)"[^>]*bounds="\[..\]"', xml)
-
-    uiautomator 的 dump 里**每个 node 都有 text 属性**（答案框通常是
-    `text=""`，有字的往往是题面 `TextView`）。所以这条命中的是
-    **第一个带 text 的节点** —— 实测是全屏根容器（等于点在屏幕正中），
-    换一种排版就是题面。两者都不是答案框：`input_text` 没有落点，
-    答案写进空气里，行为表现为"解了但没解"，
-    而流程还会因为"点了、输了"继续往下走，并记下一次"试过"。
-
-    所以按**语义**选，而不是按"有没有 text"选：
-      * `class` 含 `EditText` → 决定性证据（+100）；
-      * `resource-id` 含 edit/input/code/captcha/verify/answer → 强提示（+30）；
-      * `focusable` / `clickable` → 弱提示（+10 / +5）。
-    得分全 0 就返回 None（**不许退回去点第一个带 text 的节点**：
-    宁可报"找不到输入框"让人来看，也不要制造一次假尝试）。
-    """
-    best, score_best = None, 0
-    for a in _nodes(xml):
-        cls = str(a.get("class") or "")
-        rid = str(a.get("resource-id") or "").lower()
-        sc = 0
-        if "EditText" in cls:
-            sc += 100
-        if any(h in rid for h in _EDIT_HINT):
-            sc += 30
-        if str(a.get("focusable")) == "true":
-            sc += 10
-        if str(a.get("clickable")) == "true":
-            sc += 5
-        if sc > score_best:
-            best, score_best = a, sc
-    if best is None or score_best <= 0:
-        return None
-    return best["_cx"], best["_cy"]
-
-
-def find_submit_button(xml):
-    """返回提交按钮中心，找不到返回 None（不硬点，很多题自动提交）。"""
-    for a in _nodes(xml):
-        t = str(a.get("text") or "").strip()
-        if not t:
-            continue
-        if not any(x == t or x in t for x in _SUBMIT_TEXTS):
-            continue
-        cls = str(a.get("class") or "")
-        if "Button" in cls or str(a.get("clickable")) == "true":
-            return a["_cx"], a["_cy"]
-    return None
 
 
 class SolverHandler:
@@ -989,72 +821,3 @@ class SolverHandler:
                 pass
         return ChallengeOutcome(handled=bool(rep.get("ok")),
                                 detail=rep.get("detail") or k.name)
-
-    def on_device(self, dev, ctx):
-        """App 侧：滑块走 slider；算数/文字用「截图 + OCR + 点击输入框」。"""
-        from .challenge import ChallengeOutcome
-        plat = str(getattr(ctx, "plat", "") or "")
-        xml = str(getattr(ctx, "body", "") or "")
-        # 第一个参数保留**原始 dump**：滑块的判定看的是 class/resource-id
-        # （`slide-verify`、`nc_1_n1` 这些在属性里，不在 text 里）；
-        # 第二个参数给纯文本，让算式/文字关键词按人读到的内容来判。
-        k = classify_kind(xml, dump_texts(xml) or xml)
-        if not k.solvable:
-            return ChallengeOutcome(handled=False, detail=k.name)
-        if k.name == "slider":
-            solved = slider_mod.attempt_device(
-                dev, plat, self.config, tier=slider_mod.classify(xml, xml),
-                logger=self.logger, user_data_dir=self.user_data_dir,
-                profile=self.profile)
-            return ChallengeOutcome(handled=bool(solved),
-                                    detail="slider-solved" if solved
-                                    else "slider-failed")
-        # 算数/文字：先算答案（算数不需要 OCR），再点输入框 + 输入
-        answer = ""
-        if k.name == "arithmetic":
-            answer = _answer_arithmetic(xml)
-            if not answer:
-                # 算数题面很多时候是**一张图**（"图里 3+7 等于几"），
-                # dump 的 text 里根本没有算式。这时先 OCR 再算。
-                # **不许先过 `clean_answer`**：那是给文字验证码清洗字符用的，
-                # 会把 `+`/`×` 一并清掉 —— "4+5" 变 "45"，OCR 兜底就白加了
-                # （实测踩过：兜底写完了却仍然报"空答案"）。
-                shot = dev.screencap() or b""
-                if shot:
-                    answer = _answer_arithmetic(read_text(shot))
-        else:
-            shot = dev.screencap() or b""
-            answer = clean_answer(read_text(shot))
-        if not answer:
-            slider_mod.note_result(plat, False, self.config,
-                                   user_data_dir=self.user_data_dir,
-                                   profile=self.profile, kind=k.name)
-            return ChallengeOutcome(handled=False, detail="空答案")
-        # 输入框按**语义**选（见 find_input_box 的说明）：旧写法命中题面
-        # TextView，等于把答案输进空气里，还留下一次"我们试过了"的假记录。
-        box = find_input_box(xml)
-        if box is None:
-            slider_mod.note_result(plat, False, self.config,
-                                   user_data_dir=self.user_data_dir,
-                                   profile=self.profile, kind=k.name)
-            return ChallengeOutcome(handled=False,
-                                    detail="找不到输入框（dump 里没有可输入的节点）")
-        try:
-            dev.tap(*box)
-            time.sleep(0.4)
-            dev.input_text(str(answer))
-            time.sleep(0.8)
-            btn = find_submit_button(xml)
-            if btn:
-                dev.tap(*btn)
-                time.sleep(0.8)
-            after = dev.dump() or ""
-            ok = not classify_kind(after, after).solvable
-        except Exception:
-            ok = False
-        slider_mod.note_result(plat, ok, self.config,
-                               user_data_dir=self.user_data_dir,
-                               profile=self.profile, kind=k.name)
-        return ChallengeOutcome(handled=bool(ok),
-                                detail="%s %s" % (k.name,
-                                                  "ok" if ok else "fail"))

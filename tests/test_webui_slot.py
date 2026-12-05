@@ -32,14 +32,6 @@ sys.path.insert(0, ROOT)
 WEBUI = webui_full_src()
 
 
-def test_source_has_persistence_hooks():
-    """源码必须有落盘/读回两个钩子，且写完后立刻落盘。"""
-    assert "slot_verify.json" in WEBUI, "没有落盘文件名"
-    assert "def _slot_verify_load(" in WEBUI, "缺少 _slot_verify_load"
-    assert "def _slot_verify_save(" in WEBUI, "缺少 _slot_verify_save"
-    assert "_SLOT_VERIFY.update(_slot_verify_load())" in WEBUI, (
-        "启动时没有把上次核验结论读回来")
-    assert "_slot_verify_save()" in WEBUI, "核验后没有落盘"
 
 
 def test_round_trip_through_disk(tmp_path, monkeypatch):

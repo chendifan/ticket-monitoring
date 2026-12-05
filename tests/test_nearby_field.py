@@ -129,7 +129,7 @@ def test_qunar_pc_cabin_code_subcabin_passthrough():
     assert fl and fl[0].get("cabinCode") == "R3"
 
 
-# ---- webui 消费端源码锚（字符串在场锚；行为面归 uitest/真机） ----
+# ---- webui 消费端源码锚（字符串在场锚；行为面归 e2e 用例） ----
 
 def test_webui_nearby_whitelist_and_gate():
     import webui

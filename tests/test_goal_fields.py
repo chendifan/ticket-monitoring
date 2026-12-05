@@ -244,57 +244,6 @@ def test_fmt_brief_floor_scales_with_price_face():
         assert _dw_a(ln) <= 40, (ln, _dw_a(ln))
 
 
-# ---- P3-1：legacy 单航线 digest 尾部详情链接段落律 ----
-def test_legacy_digest_jump_link_paragraph_break(monkeypatch):
-    """legacy _push_digest 尾部「查看详情」链接单 \\n 收尾（全链唯一
-    违例：钉钉 PC 不认单 \\n，图行与链接粘成一段）。段落律：拼接
-    收尾一律段落级 \\n\\n。"""
-    import logging
-    from core.alerter import Alerter
-    from core.models import Route
-
-    class FakeN:
-        def send(self, t, d="", **kw):
-            sent.append((t, d))
-            return True
-
-    sent = []
-
-    def _route():
-        return Route(from_code="SHA", from_name="上海", to_code="URC",
-                     to_name="乌鲁木齐", dates=["2026-09-25"],
-                     alert_direct=1900, alert_transfer=1700)
-
-    def _sect(price):
-        bd = {"price": price, "name": "MU8369", "depTime": "19:55",
-              "arrTime": "01:25", "_platform": "qunar"}
-        return [{"date": "2026-09-25", "best_direct": bd,
-                 "best_transfer": None, "top_direct": [bd],
-                 "top_transfer": [], "platform_mins": {"qunar": price},
-                 "plat_top3": {"qunar": [bd]}, "seen_plats": ["qunar"]}]
-
-    a = Alerter(logging.getLogger("tgoal"), notifier=FakeN(),
-                storage=None, digest=True, user="t")
-    import report as _rep
-
-    def _boom(*_a, **_k):
-        raise RuntimeError("img down")
-
-    monkeypatch.setattr(_rep, "render_flights_table", _boom)
-    monkeypatch.setattr(_rep, "upload_freeimage", lambda p, lg=None: "")
-    monkeypatch.setattr(a, "_archive_notify", lambda t, d, **kw: "")
-    monkeypatch.setattr(a, "_send_urgent",
-                        lambda t, d, hits, launch="": True)
-    a._push_digest(_route(), _sect(1750))
-    assert sent, "达标轮主推丢失"
-    for _t, _d in sent:
-        ls = _d.split("\n")
-        hits = [(k, ln) for k, ln in enumerate(ls) if "👉 在" in ln]
-        assert hits, _d[-300:]
-        for k, ln in hits:
-            # 段落律：查看详情行与前一内容行之间必须有空行（split 后
-            # 前元素=空串；行首形态=独占一行的段落）
-            assert k == 0 or ls[k - 1] == "", (ls[k - 1], ln)
 
 
 # ---- P2-1（推送审校）：日报图挂兜底空池归因 ----

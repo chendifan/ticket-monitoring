@@ -12,7 +12,6 @@ from datetime import date as _date
 
 # 注意：此映射与 ctrip 爬虫内置的 cgrd_cn 是两套口径（ctrip 的 cgrd
 # 从 0 起算，dump 实证；词面映射随渠道词面复验，见 crawlers/ctrip.py
-# cgrd_cn 处 r256 勘误注释）——若「统一」到此处会让 ctrip 全部舱位
 # 错位一档，勿合并（09-18 审计留痕）
 _CABIN_LV = {1: "经济舱", 2: "公务舱", 3: "头等舱"}
 
@@ -30,14 +29,12 @@ def _hhmm(t):
 
 
 # 廉航二字码：其中转基本需重新值机托运——机场「代转运」服务标签
-# 不能代表两段直挂（用户实锤：春秋大概率不直挂），保守按不满足
 AIRLINE_LCC = {"9C", "KN", "AQ", "GX", "DZ", "EU", "8L", "PN", "QW",
                "G5", "BK", "KY"}
 
 
 def _is_lcc(name: str) -> bool:
     # 兼容「春秋9C8945」「9C8945」两种形态（中文前缀可有可无）。
-    # 全段扫描：中转斜杠双名「MU5533/9C8796」曾被首段 MU
     # 单匹配短路漏检 9C 段——任一段命中廉航即真（直挂守卫保守语义：
     # 混编段在廉航段照样要重新值机托运）
     return any(m.group(1) in AIRLINE_LCC
@@ -52,7 +49,6 @@ AIRLINE_CN = {
     "G5": "华夏", "KN": "联航", "PN": "西部", "DZ": "东海", "EU": "成都",
     "QW": "青岛", "BK": "奥凯", "GX": "北部湾", "AQ": "北部湾", "CX": "国泰",
     "GJ": "长龙", "KY": "瑞丽", "CN": "大新华", "PNX": "西部",
-    # 以下二字码按全库反查实证补全：ctrip 曾有 1088 行/24h 裸码
     "Y8": "金鹏航空", "JD": "首都航空", "9H": "长安航空",
     "NS": "河北航空", "RY": "江西航空",
 }
@@ -101,7 +97,6 @@ def cross_days(f, depart_date=""):
     crossDayDesc，最后用时长对表推导（dep+dur 与 arr+N*1440 差 ≤10
     分钟的 N）。
 
-    国际档上限放宽到 7（r325 INTL_DESIGN §1.4）：长衔接国际行程
     +2/+3 天合法（元素 intl 键在场即国际档；日期差本身是「到达当地
     日 − 出发当地日」，跨天语义仍成立）。
 
@@ -161,7 +156,6 @@ AIRPORT_CN = {
     "WDS": "十堰", "UYN": "鄂尔多斯", "LYA": "洛阳", "YCU": "运城",
     # 同律补录（数据观测：MIG 58/YBP 4 行）
     "MIG": "绵阳", "YBP": "宜宾",
-    # 同律补录（r301 数据观测：ctrip transCity='JGS' ×8，MU9714/FM9269
     # 航班族 10-13 首现——两道转写（crawlers CITY_NAME + 本表）均无
     # JGS，裸码透传渲染「经JGS中转」）
     "JGS": "井冈山",
@@ -205,7 +199,6 @@ def normalize(f, depart_date=""):
     # 经停城市（qunar PC stopCitys="西安"，分号分隔取首个）：经停徽标
     # 与比价行「经停西安」的数据源——经停徽标须带地点，不许只有「经停」二字
     # 取首个「非空」段（观测：';庆阳' 前导分号脏值
-    # split[0] 得空串曾丢 stopCity，48h 12 行在案）
     sc = next((s.strip() for s in
                str(f.get("stopCitys") or "").split(";") if s.strip()), "")
     if sc:
@@ -279,7 +272,6 @@ def normalize(f, depart_date=""):
     dur_ch = _dur_min(f.get("totalDuration"))
     naive = n * 1440 + arr[0] * 60 + arr[1] - (dep[0] * 60 + dep[1])
     if f.get("intl"):
-        # 国际档（r325，INTL_DESIGN §1.4）：起降时刻是双端【本地】时刻，
         # 真时长 = 朴素差 − (tz_arr − tz_dep)（tz_* 为元素自带的「对
         # UTC 偏移分钟」，东正西负，爬虫解析时经 zoneinfo 实时算出）。
         # 无时区键的朴素差对国际行系统性错 ±小时级（远途西行少算、
@@ -302,14 +294,12 @@ def normalize(f, depart_date=""):
     f["crossDayDesc"] = f"+{n}天" if n > 0 else ""
     lay = f.get("layover")
     # 不可能值守卫：衔接 ≥ 全程必为渠道分段计算错值（实测 qunar H5 的
-    # %1440 回绕曾产「停15时20分 > 全程8时40分」）——作废归零。
     # 另一类擦边毒值：停留无限逼近全程（9C8846 全程7h55 停7:55，两段
     # 飞行剩 0 分钟）——国内中转两段合计飞行 < 60 分钟不存在，同作废
     if isinstance(lay, int) and lay > 0 and dur_ch and (
             lay >= dur_ch or dur_ch - lay < 60):
         lay = 0
     # 经停停留不可能值守卫（中转 layover 守卫同族）：停留是全程的物理
-    # 子量，≥ 全程必为渠道记录脏值（r301 数据观测实证：qunar MU136
     # 共享 FM9269 执飞同班同刻同经停点，stopTime='24小时45分' vs 全程
     # '4时20分'，恰差 24 小时的档位脏值形态）。只加「≥ 全程」数学约束
     # 档——真值停留恒 < 全程零误杀；不加擦边档（经停 45 分钟量级正常，
@@ -340,15 +330,12 @@ def normalize(f, depart_date=""):
         rem = (lay + dur_ch) % 1440
         if rem <= 15 or rem >= 1425:
             lay = 0
-    # 衔接用时刻式「H:MM」而非「H时MM分」：小字号灰字下「2时」曾被
-    # 误读成「26时」（用户实锤「时好时坏」），与出发/到达列同语言后根治
     f["layoverT"] = (f"{lay // 60}:{lay % 60:02d}"
                      if isinstance(lay, int) and lay > 0 else "")
     f["layoverM"] = lay if isinstance(lay, int) and lay > 0 else 0
     f.setdefault("transferBaggage", "")  # 中转行李直挂信号（爬虫层解析，缺省未知）
     if not f["transferBaggage"]:
         sv = (f.get("transitServiceLabel") or "") + (f.get("transitServiceLabelName") or "")
-        # lcc 双参照系（r336 Soldier m4 随迁）：渠道廉航标注（qunar intl
         # filter join 落 f["lcc"]）与静态二字码表同语义——intl 行暂无
         # 标签载体（惰性备案），随未来载体回场自动生效
         if ("行李免提" in sv or "免费托运" in sv) and not (
@@ -399,7 +386,6 @@ _HI_CABIN_WORDS = ("公务舱", "商务舱", "头等舱")
 
 # 舱位码 → 中文三大类（单源映射：alerter._cabin_cn 委托本表本函数，
 # 串舱守卫查映射后的语义类而非原始串——qunar 单字母高档码 F/A/C/J…
-# 曾借「守卫只查中文词」整体绕过，￥2416 经济舱行被推成「头等舱」）
 CABIN_CLASS_CN = {"F": "头等舱", "A": "头等舱", "P": "头等舱",
                   "C": "公务舱", "J": "公务舱", "D": "公务舱", "I": "公务舱"}
 

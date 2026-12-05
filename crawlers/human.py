@@ -20,7 +20,6 @@
 * 只在 ``warmup()`` 与人工验证窗口里调用（见 ``crawlers/base.py``）；采集
   主路径**不插入**这些动作——那里每一次多余操作都可能点错控件。
 * 全部 fail-soft：页面已关闭、浏览器崩了，异常吞掉，调用方照常继续。
-* 随机源可注入（``rng``），测试里给固定 seed 即可复现。
 """
 from __future__ import annotations
 

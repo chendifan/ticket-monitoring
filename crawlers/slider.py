@@ -7,7 +7,6 @@
 
 * **简单滑块**：一张背景图 + 一个形状固定的缺口，拖动条把方块送到缺口即可。
   判定落在**几何**上（缺口位置），没有采集你的鼠标轨迹做模型判别。
-  这类在技术上可以稳定复现：找缺口 → 走一条像人的轨迹 → 校验缺口是否闭合。
 * **强人机**：极验 v4 智能验证、腾讯天御、阿里 baxia/无痕、reCAPTCHA/hCaptcha、
   点选文字/图片、行为序列模型。它们的判定输入是**你的行为分布本身**
   （加速度、抖动频谱、停顿分布、设备传感器相关性）。这类不是"算不出来"，
@@ -42,7 +41,6 @@
 ``trajectory(distance)`` → ``[(dx, dy, delay_s), ...]`` 拟人轨迹，含回拉
 ``should_attempt(plat, cfg)`` → ``(bool, why)``         预算/黑名单
 ``attempt_page(page, plat, cfg)`` → ``bool``            浏览器侧一次完整尝试
-``attempt_device(dev, plat, cfg)`` → ``bool``           App 侧（坐标拖动）
 """
 from __future__ import annotations
 
@@ -66,7 +64,6 @@ _STRONG_MARKS = (
     # 国际
     "recaptcha", "hcaptcha", "turnstile", "cf-challenge", "arkose",
     # 注：点选类（"按顺序点击/选出/依次点击"）**不在这里**——它是图像定位题，
-    # 由 `crawlers/captcha.py::classify_kind` 判成 click 并单独处置（r1063 T21）。
     # 活体/人脸
     "人脸", "活体", "眨眼", "摇头",
 )
@@ -75,7 +72,6 @@ _STRONG_MARKS = (
 _SIMPLE_MARKS = (
     "拖动滑块", "拖动下方滑块", "滑动验证", "按住滑块", "向右拖动",
     "拖动左侧滑块", "slide to verify", "slide-verify", "slider",
-    # **携程登录的拼图滑块**（2026-11-04 实测）：
     # 它的文案只有「请完成拼图验证」，不含"滑块/拖动"字样，于是被判
     # `unknown`（不可解）——而它其实就是**标准拼图滑块**：
     # 实测缺口能稳定算到 304（独立两种方法交叉一致）。
@@ -123,7 +119,6 @@ class Tier:
 def classify(html: str = "", text: str = "") -> Tier:
     """判断这是「简单滑块」还是「强人机」。
 
-    判据全部是**可复现的字符串证据**，不做"看起来像"的猜测：
     先命中强人机标记就 upcast（安全侧），再找简单滑块标记 + 拼图 DOM。
     """
     blob = ("%s\n%s" % (html or "", text or "")).lower()
@@ -135,7 +130,6 @@ def classify(html: str = "", text: str = "") -> Tier:
         return Tier("strong", 0.95,
                     ["命中强人机标记：%s" % "、".join(strong[:3])])
 
-    # 点选题（r1063 T21）：几何拖动解不了它（要的是坐标，不是位移），但也不是
     # "认不出"——单独给出归属，避免它落进 unknown 被当成没识别到题型。
     click = [m for m in _IMAGE_MARKS if m.lower() in blob]
     if click:
@@ -262,7 +256,6 @@ def _find_gap_edges(png: bytes, bbox=None, *, gap_min: int = 24, gap_max: int = 
         agg[key] = max(agg.get(key, 0.0), sc)
     ranked = sorted(((k, v) for k, v in agg.items()), key=lambda kv: -kv[1])
 
-    # **排除拼图块自身**（2026-11-04 实测）：
     # 拼图块固定贴在最左侧，它自己的左右两条边会配出全图最高分
     # （携程实测：x=57..101 得分 1.369，而真正的缺口 266..342 是 1.316）。
     # 若不排除，永远返回"起点方块"的位置，等于拖动距离≈0。
@@ -512,7 +505,6 @@ def should_attempt(plat: str, config: dict = None, *,
     """
     ts = float(now if now is not None else time.time())
     sec = _cfg(config)
-    # 族开关（r1063 T56）：`slider_attempt.enabled` 原先**没有读点**——
     # 界面上关了也不生效。放在 `auto` 之前：族关掉就不该再问 auto。
     try:
         from core.strategy_params import switch_on as _sw
@@ -520,7 +512,6 @@ def should_attempt(plat: str, config: dict = None, *,
             return False, "滑块自动尝试已关闭（策略族开关）"
     except Exception:
         pass
-    # r944：默认允许尝试简易题（边界交给 classify() 分级；显式 false/off 仍关）
     mode = _pval("slider_attempt.auto", plat, sec.get("auto"))
     if not _flag(mode, True):
         # 开关可能来自全局，也可能来自某渠道/维度的覆盖——文案别写死键名
@@ -643,7 +634,6 @@ def _slider_gone(page) -> bool:
 
     踩过的坑：成功后页面里往往还留着 `.slide-verify` / `.slideBlock` 的
     CSS 类名（样式块不随控件删除），拿 ``classify(page.content())`` 复判会
-    把"已通过"重新判成 simple，于是明明解开了却报失败（2026-11-03 E2E 实测）。
 
     可靠的信号按强度排：
       1. 滑块手柄元素消失 → 一定通过；
@@ -740,7 +730,6 @@ def attempt_page(page, plat: str, config: dict = None, *, tier=None,
                     logger.info("[%s] 滑块拖动异常：%s", plat, e)
                 continue
             time.sleep(0.8)
-            # 验证看**控件是否消失**，不用 classify 复判（残留 CSS 类名会误判）
             if _slider_gone(page):
                 note_result(plat, True, config, user_data_dir=user_data_dir,
                             profile=profile, kind="slider")
@@ -773,137 +762,6 @@ def _safe_text(page) -> str:
         return ""
 
 
-def _device_gap_candidates(dev, sec: dict = None) -> list:
-    """截图 → 找缺口 → 折算成"要拖多远"。返回 ``[(距离, 缺口x), ...]``。
-
-    坐标系怎么对上（以携程实测为例，整屏 900×1600）：
-
-        ``find_gap`` 在**整张截图**上算，返回的是屏幕绝对 x（缺口中心 ≈ 343）。
-        拼图块的左边缘在 96 附近（块宽约 44，中心 ≈ 118）。
-        所以拖动距离 = 缺口中心 − 块中心 ≈ 343 − 118 = **225**。
-
-    块的起点用 ``piece_offset`` 估计（默认 118，携程实测）；
-    换站点时按实际调，算不准就退回配置里的 ``device_distance``。
-    """
-    sec = sec if isinstance(sec, dict) else {}
-    try:
-        png = dev.screencap() or b""
-    except Exception:
-        return []
-    if not png:
-        return []
-    try:
-        best, cands = find_gap(png)
-    except Exception:
-        return []
-    if not best:
-        return []
-    # 块中心：优先用配置，其次用"缺口左侧 1/4 处"的粗估
-    try:
-        piece = int(sec.get("piece_offset") or 118)
-    except (TypeError, ValueError):
-        piece = 118
-    out = []
-    for off, _score in ([cands[0]] if not cands else cands)[:4]:
-        try:
-            d = int(off) - piece
-        except (TypeError, ValueError):
-            continue
-        if d >= 20:
-            out.append((d, int(off)))
-    return out
-
-
-def attempt_device(dev, plat: str, config: dict = None, *, tier=None,
-                   logger=None, user_data_dir="user_data", profile="",
-                   rng: random.Random = None) -> bool:
-    """App 侧：按 UI 树里带"拖动/滑块"文案的节点定位，再按轨迹滑动。"""
-    sec = _cfg(config)
-    try:
-        xml = dev.dump() or ""
-        t = tier or classify(xml, xml)
-        if not t.solvable:
-            return False
-        # 找滑块手柄：文案含 拖动/滑块 的节点，取它右侧可拖动的点
-        import re
-        m = re.search(
-            r'text="([^"]*(?:拖动|滑块|向右)[^"]*)"[^>]*bounds="\[(\d+),(\d+)\]'
-            r'\[(\d+),(\d+)\]"', xml)
-        if not m:
-            return False
-        x1, y1, x2, y2 = (int(m.group(2)), int(m.group(3)),
-                          int(m.group(4)), int(m.group(5)))
-        sx, sy = x1 + max(8, (x2 - x1) // 10), (y1 + y2) // 2
-
-        # **拖动距离必须由截图算出来，不能用固定值**（2026-11-04 修）。
-        #
-        # 原来这里是 `dist = sec["device_distance"] (260)` —— 等于**盲拖固定距离**，
-        # "自动解码"是假的。实测携程真实距离 ≈ 225–247，260 只是碰巧接近；
-        # 换个站点/换张图就必错。
-        #
-        # 现在：截图 → `find_gap` 找缺口 → 距离 = 缺口边 − 拼图块起点。
-        # 算不出来才退回配置值（并记一次，便于发现"这家一直靠兜底"）。
-        _cands = _device_gap_candidates(dev, sec)
-        _fallback = int(sec.get("device_distance") or 260)
-        _dists = [d for d, _x in _cands if d >= 20][:3] or [_fallback]
-        if _cands and len(_dists) < len(_cands):
-            _dists = [d for d, _x in _cands if d >= 20][:3] or [_fallback]
-
-        r = rng or random.Random()
-
-        def _drag(dist):
-            cur = {"x": float(sx), "y": float(sy)}
-
-            def _move(dx, dy):
-                nx, ny = cur["x"] + dx, cur["y"] + dy
-                # 单段滑动用 24–40ms：太快会被判脚本，太慢会被判卡住
-                dev.swipe(int(cur["x"]), int(cur["y"]), int(nx), int(ny), 32)
-                cur["x"], cur["y"] = nx, ny
-
-            apply_trajectory(_move, sx, sy, dist, rng=r)
-
-        # 顺次试候选（`single_shot: true` 时只试首选）
-        _tries = (_dists[:1]
-              if _pval("slider_attempt.single_shot", plat,
-                       sec.get("single_shot")) else _dists)
-        for _i, dist in enumerate(_tries):
-            _drag(dist)
-            time.sleep(0.6)
-            _after = dev.dump() or ""
-            _still = any(k in _after for k in _SIMPLE_MARKS) or \
-                any(k in _after for k in _SIMPLE_DOM)
-            if not _still:
-                if logger:
-                    logger.info("[%s] App 简单滑块已通过（距离 %dpx，缺口 %s）",
-                                plat, dist,
-                                _cands[_i][1] if _i < len(_cands) else "?")
-                note_result(plat, True, config, user_data_dir=user_data_dir,
-                            profile=profile, kind="slider")
-                return True
-            if logger:
-                logger.info("[%s] App 滑块第 %d 次未过（距离 %dpx）",
-                            plat, _i + 1, dist)
-        time.sleep(0.2)
-        # App 侧同理：看**界面里还有没有滑块控件/文案**，不要拿 classify 复判
-        after_xml = dev.dump() or ""
-        still = any(m in after_xml for m in _SIMPLE_MARKS) or \
-            any(m in after_xml for m in _SIMPLE_DOM)
-        if not still:
-            note_result(plat, True, config, user_data_dir=user_data_dir,
-                        profile=profile, kind="slider")
-            if logger:
-                logger.info("[%s] App 简单滑块已通过", plat)
-            return True
-        note_result(plat, False, config, user_data_dir=user_data_dir,
-                    profile=profile, kind="slider")
-        return False
-    except Exception:
-        return False
-
-
-# ---------------------------------------------------------------------------
-# 接进挑战处置接缝（**必须显式注册才生效**）
-# ---------------------------------------------------------------------------
 class SliderHandler:
     """``crawlers.challenge.ChallengeHandler`` 的现成实现。
 
@@ -955,24 +813,5 @@ class SliderHandler:
                 page.reload()
             except Exception:
                 pass
-        return ChallengeOutcome(handled=bool(solved),
-                                detail="slider-solved" if solved else "slider-failed")
-
-    # --- App ---
-    def on_device(self, dev, ctx):
-        from .challenge import ChallengeOutcome
-        plat = str(getattr(ctx, "plat", "") or "")
-        tier = classify(str(getattr(ctx, "body", "") or ""), "")
-        if not tier.solvable:
-            return ChallengeOutcome(handled=False, detail=tier.name)
-        ok, why = should_attempt(plat, self.config,
-                                 user_data_dir=self.user_data_dir,
-                                 profile=self.profile)
-        if not ok:
-            return ChallengeOutcome(handled=False, detail=why)
-        solved = attempt_device(dev, plat, self.config, tier=tier,
-                                logger=self.logger,
-                                user_data_dir=self.user_data_dir,
-                                profile=self.profile)
         return ChallengeOutcome(handled=bool(solved),
                                 detail="slider-solved" if solved else "slider-failed")

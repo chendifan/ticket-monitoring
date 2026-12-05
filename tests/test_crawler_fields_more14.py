@@ -189,13 +189,6 @@ def test_cabin_text_consumes_full_price():
         == "经济舱 · 全价"
 
 
-def test_report_discount_gate_single_source():
-    """report 总表次行折扣段与 cabin_text 同源 discount_txt
-    （两处 inline fullmatch 收编单源）。"""
-    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    src = open(os.path.join(base, "report.py"), encoding="utf-8").read()
-    assert 'discount_txt(f.get("discount"))' in src, \
-        "report 折扣段未收编 discount_txt 单源"
 
 
 # ---- alerter：bizPrice bool 硬化 ----

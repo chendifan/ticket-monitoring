@@ -54,17 +54,14 @@ class ChallengeSignal:
 
 # Normal list pages contain “登录/注册” in the header; only explicit walls
 # match these markers.
-# r1585：补上各家的登录页骨架词。现场（2026-11-11 自动留证的飞猪 dump）：
 # 「支付宝登录 / 验证码 / 账号密码 / 欢迎来到飞猪」——原正则一条都不命中，
 # 于是**登录页**被后面的 `_CHALLENGE_TEXT_RE` 用裸「验证码」认成 captcha，
-# 界面提示「命中验证，需要人工点「去验证」」，而用户在 App 里根本看不到验证码
-# （他看到的是登录页）。这就是"让我去过验证、我却没看到要验证"的来源。
+# 界面提示「命中验证，需要人工点「去验证」」，而用户看到的其实是登录页。这就是"让我去过验证、我却没看到要验证"的来源。
 _LOGIN_TEXT_RE = re.compile(
     r"请登录|请先登录|账号密码登录|账号密码|扫码登录|验证码登录|手机登录/注册"
     r"|手机号登录|支付宝登录|微信登录|一键登录|请输入手机号|手机号一键登录")
 _LOGIN_URL_RE = re.compile(r"passport|/login|/signin", re.I)
 # 验证码锚点**不收裸「验证码」**：登录表单上就有「获取验证码 / 语音验证码 /
-# 验证码」这类字样，收进来必然把登录墙误判成风控（与 app_blockers 的口径对齐）。
 _CHALLENGE_TEXT_RE = re.compile(
     r"人机验证|安全验证|访问验证|滑动验证|拖动|滑块|拼图|请完成验证"
     r"|图形验证码|验证码错误|请输入图形码|请点击绿色数字|请点击蓝色数字"
@@ -94,9 +91,7 @@ def classify_text(text: str = "", url: str = "",
     """
     body = str(text or "")
     target = str(url or "")
-    # r1063 T253：`ignore_url=True` 用于**槽位核验**——那时我们打开的本来就是
     # 登录页（`passport.*` / `/login`），URL 命中"登录"是必然的，
-    # 拿它判"需登录"等于永远判需登录（issue #15："已登录但核验一直不通过"）。
     url_hit = None if ignore_url else _LOGIN_URL_RE.search(target)
     text_hit = _LOGIN_TEXT_RE.search(body)
     if url_hit or text_hit:
@@ -123,15 +118,15 @@ def classify_text(text: str = "", url: str = "",
 class ChallengeContext:
     """一次挑战处置的上下文。字段尽量少而通用，不绑某个渠道。"""
 
-    plat: str = ""            # 渠道名（ctrip / app_qunar …）
-    surface: str = ""         # PC / H5 / APP
+    plat: str = ""            # 渠道名
+    surface: str = ""         # PC / H5
     date: str = ""
     url: str = ""
-    body: str = ""            # 页面正文（浏览器）或 dump 的 xml（App）
-    page: object = None       # 浏览器页面（App 路径为 None）
-    device: object = None     # App 设备（浏览器路径为 None）
+    body: str = ""            # 页面正文
+    page: object = None       # 浏览器页面
+
     crawler: object = None    # 采集器实例（需要读它自己的状态时用）
-    signal: object = None     # 识别结果：浏览器=ChallengeSignal，App=Block
+    signal: object = None     # 识别结果（ChallengeSignal）
 
 
 @dataclass(frozen=True)
@@ -147,18 +142,12 @@ class ChallengeHandler:
 
     - `on_navigation(page, ctx)`：浏览器页面，**导航完成、页面已渲染**时调用。
       处理器可自行解验证并 reload；重载不会再次触发本钩子。
-    - `on_device(dev, xml, ctx)`：App 设备（adb）。dump 出的界面判定为
-      验证码/人脸时调用，处理完自行重新 dump 即可。
     """
 
     name = "handler"
 
     def on_navigation(self, page, ctx) -> ChallengeOutcome:
         return ChallengeOutcome()
-
-    def on_device(self, dev, ctx) -> ChallengeOutcome:
-        return ChallengeOutcome()
-
 
 _HANDLER = None
 
@@ -189,9 +178,7 @@ def ensure_slider_handler(config=None, *, user_data_dir="user_data",
     ``crawler.slider.auto`` 配成 ``simple`` 也不会生效，功能等于死的
     （2026-11-03 全仓搜过：``register_handler`` 只有在测试里被调用过）。
 
-    这里做成**幂等 + 失败静默**的引导函数，由采集器 ``__init__`` 调用
-    （``BaseCrawler`` 与 ``AppCrawler`` 两处都要调——AppCrawler 不继承
-    BaseCrawler，漏了它 App 渠道就一辈子没注册过）：
+    这里做成**幂等 + 失败静默**的引导函数，由采集器 ``__init__`` 调用：
 
     * ``crawler.slider.auto`` 显式为假 → **不注册**，回到"识别→记账→停手"；
     * 未配或为真 → 注册处理器（内部二次分级：图像型尝试，行为型不动）；
@@ -260,16 +247,6 @@ def after_navigation(page, ctx=None) -> bool:
         return False
     return bool(out is not None and out.handled)
 
-
-def handle_device(dev, xml, ctx=None):
-    """App 侧：把设备上的挑战交给处理器。返回 outcome；没注册处理器 → None。"""
-    handler = _HANDLER
-    if handler is None:
-        return None
-    try:
-        return handler.on_device(dev, _ctx_with(ctx, body=xml, device=dev))
-    except Exception:
-        return None
 
 
 def install_navigation_guard(page, ctx_factory=None):

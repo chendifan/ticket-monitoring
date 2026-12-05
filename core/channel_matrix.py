@@ -18,7 +18,6 @@ python -m core.channel_matrix --port 8000
 ```
 渠道            通路        状态        近24h            最后原因
 fliggy         PC          ok          132 次/9920 行   sjipiao.fliggy.com 国际列表
-app_fliggy     app-login   login       2 次/0 行        需登录（97 分钟内不再重试）
 ```
 """
 from __future__ import annotations
@@ -125,8 +124,6 @@ def _table(rows: list, plat: str = "") -> str:
         stat = "%s/%s 次" % (pct, r["n"])
         _ms = r.get("avg_ms")
         if _ms:
-            # r1063 T228：通路级耗时（fetch_paths.elapsed_ms）——没有这列，
-            # 判断"哪条通路慢"就只能靠相邻记录时间差（今天因此误判过一次）。
             stat += " · 均 %.1fs" % (float(_ms) / 1000.0)
         out.append("%-*s  %-*s  %-10s  %-10s  %s"
                    % (w1, r["plat"], w2, r["path"], r["state"], stat,
@@ -135,11 +132,9 @@ def _table(rows: list, plat: str = "") -> str:
 
 
 
-#: 通路 → 口径类别（r1063 T152）。日历类给的是**票面价**，未拆税；
 #: 列表/接口类给的是含税价。混比会误导，所以界面上要标出来。
 CALENDAR_PATHS = ("PC·周历", "窗历", "日历", "calendar", "低价日历")
-LIST_PATHS = ("PC", "PC·国际", "H5", "H5/API", "航班明细", "app-form",
-              "app-date", "往返")
+LIST_PATHS = ("PC", "PC·国际", "H5", "H5/API", "航班明细", "往返")
 API_PATHS = ("API", "QUERY")
 
 

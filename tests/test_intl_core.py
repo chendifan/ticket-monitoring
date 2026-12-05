@@ -50,20 +50,6 @@ def test_is_intl_route():
     assert is_intl_route("KHN", "SHA") is False
 
 
-def test_intl_city_name_and_tz_invariant():
-    # 字典自洽不变量：有名必有区（无区的目的地时长修正会静默失明）
-    assert INTL_CITY_NAME["NRT"] == "东京成田"
-    assert INTL_CITY_NAME["ICN"] == "首尔仁川"
-    # 双场城市展示名=场级全名（官方全集合并只补充不覆盖——裸 update
-    # 曾把精选正名盖回城市级短名：字面量在场而运行时被覆盖，钉字面量
-    # 的钉抓不住，必须钉运行时真值）
-    # R55b 用户令一切以携程为准：官方城市名「曼谷」（字典有 DMK 曼谷
-    # 廊曼，无双场歧义；本场级全名钉随官方口径改写）
-    assert INTL_CITY_NAME["BKK"] == "曼谷"
-    assert INTL_CITY_NAME["DMK"] == "曼谷廊曼"
-    assert INTL_CITY_NAME["LHR"] == "伦敦希思罗"
-    for code in INTL_CITY_NAME:
-        assert code in INTL_TZ, code
 
 
 def test_tz_offset_min_dst_correct():

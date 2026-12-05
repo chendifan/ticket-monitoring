@@ -47,7 +47,6 @@ except Exception:
 # 政策行 100% 在场，值域 KG 5/7/8 × 件 1/2）。checkinLuggageMaxAmount
 # 不在本式内、值域门另挡：实测值域 {-2, 0}——0 值行与
 # freeLuggageAmount_0 完全同步，「无免费托运」词面已由后者承载，
-# 零增量维持不采。观察哨（r338 登记）：旧档外首例
 # checkinLuggageMaxAmount_1（「托运 1 件」，1/1348 tag）——值域再扩
 # （_2+）或占比上升即按「托运件数」立项（freeLuggageAmount_N 只携
 # KG 维度，件数维度现无出口）
@@ -56,7 +55,6 @@ _RE_PID_CARRY_W = re.compile(r"^carryOnLuggageMaxWeight_(\d+)$")
 _RE_PID_CARRY_A = re.compile(r"^carryOnLuggageMaxAmount_(\d+)$")
 
 # 机龄恒档粗化守卫：渠道对整年机龄恒下发 '5'（自然基线占比 0-2%，
-# 恒档期逐日 100% 持续，r315 备案触发线到达）——精确 '5' 读层置空
 # （落键门见 _extract_ctrip_flights），带月形态与其他整年照落；渠道
 # 恢复多值下发（逐日 '5' 占比回落）即移除本常量恢复复采
 _PLANEAGE_COARSE = "5"
@@ -78,7 +76,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                "&acity={to_city}&acityName={to_name}"
                "&ddate={date}")
 
-    # 国际版壳（r325，调研 _scratch/intl/report_ctrip.md）：from=outer
     # 即国际壳，列表接口与国内同一条 soa2/14488 flightListSearchForH5
     # ——IATA3 直通（dccode/accode，dcid/acid 传 undefined 即可），
     # 同 XHR 键同解析器，集成=参数分支而非新爬虫。风控同一面
@@ -89,7 +86,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                     "&acity={to_city}&acityName={to_name}"
                     "&ddate={date}")
 
-    # 国际 PC 列表页（2026-10-22 实证）：国际 14488 列表业务性拒答，
     # 但 flights.ctrip.com PC 站在受信 profile 下会发 batchSearch 出
     # 真实行程列表（SHA→TYO 174 行程/2.5MB，含税价/舱位/余票/行李）。
     # 机场码先归并城市码（NRT→TYO），与日历端点同口径。
@@ -100,7 +96,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
     URL_LIST_DOM = ("https://flights.ctrip.com/online/list/"
                     "oneway-{from_city}-{to_city}?depdate={date}"
                     "&cabin=y_s_c_f&adult=1&child=0&infant=0")
-    # 往返 PC 列表（r815i）：`round-...` + `containstax=1` 出
     # 「¥N起 / 产品往返总价标签 / 选为去程」卡片；价格是产品往返总价。
     URL_RT_PC = ("https://flights.ctrip.com/online/list/"
                  "round-{from_city}-{to_city}"
@@ -128,7 +123,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
         "DIG": "香格里拉", "TCZ": "腾冲", "URC": "乌鲁木齐",
     }
 
-    # 全国城市超集（r320 全量城市化）：官方字典投影补齐。旧键值保留
     # （DIG=香格里拉/SWA=汕头 旅游名语义不漂移，存量推送词面不变）
     for _c, _n in _CODE_NAME.items():
         if _c not in CITY_NAME:
@@ -140,7 +134,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
     AUTH_COOKIES = ("cticket",)
 
     def login_url(self) -> str:
-        # 与登录卡单源（r678 实测）：www.ctrip.com 在移动指纹下是 App 式
         # 首页（0 个输入控件，登录藏在「我的」）；passport 页直接出表单。
         from core.login_slots import CTRIP_LOGIN_URL
         return CTRIP_LOGIN_URL
@@ -149,7 +142,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
         """周历兜底开关：`crawler.ctrip_week_calendar`（默认 true）。"""
         try:
             v = (self.config or {}).get("ctrip_week_calendar")
-            # 默认关闭（r1063 T154）：兜底会真的开一次浏览器，
             # 单元测试里不该联网；生产由 config.yaml 显式打开。
             return False if v is None else bool(v)
         except Exception:
@@ -164,19 +156,16 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
         try:
             if not self._week_calendar_enabled():
                 return rows
-            # r1063 T153：周历是**独立通路**，同样受链路闸门管（可单独停用）
             _dim = ("round_trip" if ret_date else
                     ("intl" if is_intl_route(from_city, to_city) else "domestic"))
             if not self.path_gate("PC·周历", _dim):
                 return rows
             have = {str(getattr(r, "depart_date", "")) for r in rows}
             missing = [d for d in dates if d not in have]
-            # r1063 T220：**主动收割**。默认只在"缺日期"时兜底（旧行为）；
             # 打开后即使没缺也用第一个配置日期作锚点取一次周历，
             # 把跨日期低价条里的 ~7 天一并入库（不覆盖真实明细）。
             _cfg = self.config or {}
             _map = _cfg.get("week_calendar_harvest_map") or {}
-            # r1063 T230：**按渠道覆盖**。飞猪周历页面无价（实测 14.8s/次全空），
             # 携程同链路 7.6s/次一次 5–6 天有价——全局开关没法只关一家。
             _harvest = bool(_map.get(self.name, _cfg.get(
                 "week_calendar_harvest", False))) if isinstance(_map, dict) \
@@ -245,22 +234,17 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
     def _fetch_core(self, from_city: str, to_city: str, dates: List[str],
                     ret_date: str = "") -> List[FlightPrice]:
         self.path_reset()
-        # 往返（r815i）：PC `round-...&containstax=1` 列表页在受信
         # profile 下直出「¥N起 / 产品往返总价标签 / 选为去程」卡片，价格是
         # 渠道自己的往返含税总价——只采这个价，不把两段单程相加。
-        # （r733 的 H5 `adate` 结果页仍只有去程一列，不用它。）
         if ret_date:
             return self._fetch_rt(from_city, to_city, dates, ret_date)
-        # 国际分流（r325→R44b 定谳改道）：14488 列表端点对国际查询
         # 业务性拒答（请求体与国内逐字段同构仍 30212，r39_reqdiff
         # 实证），国际真价面=FlightIntlAndInlandLowestPriceSearch
         # 日历端点——独立通道 _fetch_intl，国内主流程不再带 intl 分支
         if is_intl_route(from_city, to_city):
             return self._fetch_intl(from_city, to_city, dates)
-        results: List[FlightPrice] = []   # init 恢复（r324 协调）：ret_date 编辑曾连带吞行，生产 15:49 起 NameError 零落库
-        # 链路闸门（r1063 T8）：H5 列表这条通路被策略停用/冷却时**只跳过
+        results: List[FlightPrice] = []
         # 它**——下面的 PC 列表补采照常接手，不 return 整个查询。
-        # 闸门在**开浏览器之前**判（复核 2026-11-06）：全局同时只放
         # `CHANNEL_GATE` 个渠道浏览器，被停用的通路白占一个名额，就是让
         # 别的渠道干等。被跳过时不进 `self.browser()`（空上下文顶上），
         # 下面的预热与逐日循环也随之不跑。
@@ -315,7 +299,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                                 "（滚动/推荐位）", date, _drop_date)
                     if price is not None and not flights:
                         # 仅头条价无明细：拒落价防污染（对齐 qunar/tongcheng
-                        # 同款守卫）——裸价曾绕过 0.5x 幻觉价守卫直入阈值
                         # 告警/去抖基准；站点改版时 headline 仍会给价
                         self.logger.warning(
                             "[ctrip] %s 头条价 ￥%.0f 无任何明细"
@@ -324,7 +307,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                     if price is not None:
                         best = min(flights, key=lambda f: f["price"]) if flights else None
                         # 价格一律取「有票明细最低」：headline 下限 100 vs
-                        # 明细 300，头条有价明细无行时曾挂羊头（如 250 配
                         # 500 班的航班号/时刻，0.5x 守卫恰好拦不住）——
                         # 与 tongcheng 同步收敛为明细同源
                         if best:
@@ -359,7 +341,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                             _body = ""
                         _blocked = bool(re.search(
                             r"whaleguard|验证码|安全验证|访问验证|滑块", _body))
-                        # r388：只认真登录墙文案（页头「登录/注册」类链接
                         # 不算），与 classify_text 单源判据一致
                         _sig = classify_text(_body, str(page.url))
                         _login = bool(_sig and _sig.status == "login")
@@ -388,7 +369,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
             try:
                 self.logger.info("[ctrip][dom] H5 缺 %d 日，补 PC 列表: %s",
                                  len(missing), ",".join(missing))
-                # 链路闸门（r1063 T8）在 `_fetch_intl_list_pc` 入口问一次
                 # （`dim="domestic"`）：被停用时它返回空，这里的 try/except
                 # 与既有「补采失败」同一条兜底，不牵连 H5 已出的行。
                 results.extend(self._fetch_intl_list(
@@ -417,7 +397,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
         同一路由不再让「日历最低价」顶替真实航班。两边都无价=当日无数据。
         """
         # 机场→城市归并（R44c：端点键是城市级码——生产 acity=NRT
-        # 机场码直传=全窗 380 行零报价实锤，同程/飞猪 _fetch_intl 同律）
         fc, tc = (airport_city_code(from_city.upper()),
                   airport_city_code(to_city.upper()))
         # 机场级航线判定：请求码与城市归并码不同（PVG→SHA/NRT→TYO）。
@@ -512,7 +491,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
         补量，行结构与 batchSearch 同构，解析器同源。
         """
         results: List[FlightPrice] = []
-        # 链路闸门（r1063 T8）：PC 列表被策略停用/冷却时**只跳过这条通路**
         # ——返回空，调用方把缺日交给日历（国际）或就此收尾（国内补采），
         # 不 return 整个查询、也不启浏览器白撞一次风控。
         if not self.path_gate("PC", dim):
@@ -552,7 +530,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                         page, captured, date, parsed, flights, need_login,
                         budget=16)
                     # 五渠道并行时浏览器排队，单日页可能 16s 内一个包都
-                    # 没到（live 实测 SHA→BKK 捕获 0 包→误判空→日历补位，
                     # 而独立抓取 2.7s 就有 268 行）。零包且无登录证据
                     # 时重载一次再等，避免把“慢”当成“无数据”。
                     if not flights and not captured and not need_login:
@@ -612,7 +589,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                         if not captured:
                             # 一包未到=采集没拿到响应（排队/慢网/风控拦在
                             # 请求前），不是"解析器读不懂"。
-                            # r402：这也不该记 empty——empty 的语义是
                             # "站点明确说没票、无需操作"，而"一个包都没到"
                             # 是本机/链路层没拿到东西（实测 10-26 13:47
                             # SHA→BKK 记成 empty，同日期 10:03 却采到 221
@@ -666,7 +642,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                     except Exception:
                         pass
                 # 逐日整页导航本身已天然限速（10s 级），不再叠加
-                # 5–15s 随机 sleep——14 日窗曾因此额外多花 2–3 分钟
                 time.sleep(0.5)
         return results
 
@@ -722,7 +697,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
     # 到达机场 / 时长 / 「¥N起」/ 产品总价标签 /「选为去程」。只认紧邻
     # 产品总价标签的价锚——顶部「更多日期」条带里的 ¥N低 是单程日价，
     # 不能混进往返池。标签随端面变化：国际「往返含税价」、国内
-    # 「往返总价」（2026-11-02 两棵真页面各 6 行）。
     _RE_RT_PRICE = re.compile(r"^¥\s*([0-9][0-9,]*)\s*起$")
     _RE_RT_TIME = re.compile(r"^\d{2}:\d{2}$")
     _RE_RT_FLIGHT = re.compile(r"^([A-Z0-9]{2}\d{1,4})\s*(.*)$")
@@ -810,7 +784,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
         """
         from core.multicity import MultiCityError, normalize_segments
         from .ctrip_multicity import build_multi_url, parse_multi_text
-        # 链路闸门（r1063 T8）：多程这条通路被策略停用时如实返回空
         # （它的入口在轮尾，停它就是这轮不采多程，不牵连单程/往返）。
         if not self.path_gate("多程", "multi_city"):
             return []
@@ -870,7 +843,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                   airport_city_code(to_city.upper()))
         intl = is_intl_route(from_city, to_city)
         results: List[FlightPrice] = []
-        # 链路闸门（r1063 T8）：往返这条通路被策略停用时如实返回空
         # （不启浏览器、不拿单程价冒充往返）。
         if not self.path_gate("往返", "round_trip"):
             return results
@@ -1270,7 +1242,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
         （宁缺勿错）。日历无时刻语义：depTime/arrTime 结构化占位
         空串（飞猪/同程日历行律），intl=1 直接落键（无 tz 可戳）。"""
         results: List[FlightPrice] = []
-        # 链路闸门（r1063 T8）：日历这条通路被策略停用时如实返回空
         # ——它是国际的最后一条价源，停它就是本轮这一天没价，不伪造。
         if not self.path_gate("日历", "intl"):
             return results
@@ -1443,7 +1414,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
         for item in captured:
             prices.extend(self._extract_ctrip_prices(item.get("text", "")))
         # 下限与全链路价带单源 PRICE_MIN=100 一致，防裸价半截行
-        # （r325 scope-aware：国际行走 _band_ok 宽带档）
         prices = [p for p in prices if self._band_ok(p, intl)]
         return float(min(prices)) if prices else None
 
@@ -1528,7 +1498,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
             if isinstance(tags, list):
                 for t in tags:
                     _ts = str(t)
-                    # 家族内首现优先（Soldier P2-2：同行同家族重复 tag
                     # 旧取首个——末个覆写是防御面漂移）
                     if kg is None and (m := _RE_PID_FREE.match(_ts)):
                         kg = int(m.group(1))
@@ -1546,24 +1515,17 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                 out.append((pp, pg, kg, cw, ca))
         return out
 
-    # 观察哨（item.notes 全族，r313 渠道调研四 dump 两代复验）：
     # notetype 消费现况=104（高风险政策价 zstd 载荷，_risk_tags）/
     # 105（诱饵价 showPrice，_lure_price_tag）；nt=2「火车替代」
     # 中文词面（notecnt「衢州距离上海火车约1小时57分钟」形，每 dump
     # 0~1 条挂个别航班行）暂不采——挂行级语义未证（航线级事实落在
     # 单一行有错配风险）。翻身条件：渠道 UI 核实为「航线有高铁替代
-    # X时X分可达」类航线级提示，或复现面升至常规航线可见档，届时按
     # 响应级事实落报告注记而非行级键。nt=6（低频 1-2 条/份）值域为
     # 区间串 '4-6'/'4-12'，语义未证（疑似成团人数域，与已收
     # LimitedPassengerNumPolicy 同域）——观察哨：dump 出现与 nt=20
     # 同现互证或渠道 UI 词面实证，即按 nt=20 文案源同律评估收编；
-    # nt=4 混合舱位哨（r333 走查维持）：词面「经济舱+公务舱」
-    # （classinfor 两元素 cgrd=(0,2)，10-05 实锤 2 政策行均行内最低
-    # 价、两段 meal 全空=真实渠道词面非解析伪影）——若跨 dump 复现
     # ≥2 翻身，按「多舱位混合产品」词面直落 labels 评估；fresh 代
-    # 4 dump 零复现维持观察。intlcal 日历通道结构性无 nt 概念，
     # 不在走查范围。其余 nt（15/25/30）无词面或营销 churn，整族
-    # 维持不采。观察哨（r338 登记新 nt=100）：3 行/2530 全直飞行、
     # notecnt 恒 "1" 无词面——值翻非 "1"、现配套中文词面、或与已知
     # 决策域键同现互证，即按 nt 家族同律立项。
     @staticmethod
@@ -1713,7 +1675,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
             if not segs:
                 continue
             first, last = segs[0], segs[-1]
-            # 观察哨（dateinfo 恒值族，r313 渠道调研 6 dump 全量恒值）：
             # dateinfo.status/plandeptime 恒 null、atrange/dtrange 恒空——
             # status 翻非空即「航班状态（延误/取消）」语义事件，届时按
             # 行级状态键立项；pid.mileageOffsetExchangeAmount/Id 恒 0，
@@ -1782,7 +1743,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
             # 词面 TransitLowestWeight/LowestPrice/TR 现为英文内部码零词面
             # 不采——出现配套中文词面或与 pid freeLuggage/中转价位可互证
             # 形态时按「中转最低行李额/最低价」决策域调研。
-            # r321 复核增补：ItineraryFloor 首现（6/168 政策行，与
             # TransitLowestWeight/LowestPrice/TR 并现）同为英文内部码
             # 零词面，并入本哨家族表
             best_disc = ""   # 最低价政策的折扣（随价配对，与舱位同律）
@@ -1795,7 +1755,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
             # pid zstd 载荷的行李额候选表（数字托运额随政策走）：
             # 解码失败/依赖缺失返回空表，消费在下方最低价政策配对处
             pid_pols = self._pid_free_kgs(item)
-            # 观察哨（policyinfo.discountInfo，r308 渠道调研 380/380
             # 值域普查）：showType∈{0,2} 而 disAmount 恒 0.0——「立减
             # 金额」槽位历史值域未见非零。disAmount>0 出现=渠道启用
             # 立减促销，价格口径与标签域双重事件，立项调研后再动
@@ -1833,7 +1792,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                     # 胜出（最低 tprice）政策的舱别码随键：渲染端词面
                     # 随源——高档政策班的「公务￥N」舱名数值双误在源
                     # 头关闭（与「取 max 会成公务￥头等价」同族律）；
-                    # 码→词映射见 cgrd_cn 处 r256 勘误注释（现行代
                     # 1/2 词面均=公务）
                     biz_cgrd = _cis[0].get("cgrd")
                 if self._band_ok(v, intl) and (price is None or v < price):
@@ -1847,7 +1805,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                                and isinstance(cis[0], dict) else {})
                     # 政策级退改/行李标签（notetype=10，notecnt 竖线分隔，
                     # dump 实证「航变免费退改|行李直达」）——随最低价政策
-                    # 配对，与舱位同律（曾取非最低价政策的标签即错配）。
                     # 航变免费退改：稀疏权益词（10-05 dump 仅
                     # 1 政策带）不设独立键防孤儿，随 best 直挂同源并入
                     # labels 白名单走既有渲染
@@ -1935,7 +1892,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                 dur_min = int((t1 - t0).total_seconds() // 60)
             except Exception:
                 pass
-            # 备源备案（r308 渠道调研，结构化真值与现读法全等预验证）：
             # fltitem.totalduration（int 分钟）与日期差推算 236/236 全等
             # （null 5 例不计）——推算链失效（dateinfo 键改版等）时的
             # 第一换源；同族备源 mutilstn[].transferduration（中转行
@@ -1960,7 +1916,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                 if _ctv > 0:
                     lay_min = _ctv
                     lay_src = "ct"
-                    # 观测留痕（r285 Soldier M-3）：语义漂移可察——
                     # 日期差可算且与结构化背离时记 debug（同值常态
                     # 静默，防日志刷屏；渠道改 costtime 语义时此处
                     # 是唯一线索面）
@@ -2038,9 +1993,7 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                 trans = _Q.CITY_NAME.get(tc, tc) or "中转"
             # 决策字段（提取即得，同一次响应）：舱位/机型/准点率/餐食。
             # 真实挂载路径（dump 实证）：classinfor 在 policyinfo[] 内
-            # （cgrd 数字→词见 cgrd_cn 处 r256 勘误：现行代 0=经济舱
             # 1/2=公务舱），craftinfo 在 segs 层。
-            # 舱位随最低价政策配对（曾取「第一个带 classinfor 的政策」，
             # 与展示的最低价不同舱——真实字段但错误配对，误导性半假数据）
             craft = ""
             plane_size = ""
@@ -2069,7 +2022,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                             plane_size = f"{_psm.group(1)}型机"
                 if craft and plane_size:
                     break
-            # 中转二段机型/体量（r339a 候选 A）：mutilstn[1].craftinfo
             # 65/65 中转行在场、48/65 二段机型≠首段——「全程坐什么
             # 飞机」与 widebody 全程判的二段证据；与首段同门（kind
             # ∈{1,2,3} 结构化真值，缺失 cdisname 括号兜底）；仅中转
@@ -2105,9 +2057,7 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
             # 文案改版时布尔仍真）；文本匹配降为兜底
             for _ei in (ci.get("extendinfos") or []):
                 _c = str((_ei or {}).get("content") or "")
-                # 机龄（精度）：「机龄1年6个月」月成分曾截断丢
                 # （22/40 带月形态）——有月折算小数年与 tuniu flightYear
-                # 「6.3」协议对齐；「机龄5个月」无年字形态曾整体丢失
                 _m = re.search(r"机龄(\d+)年(?:(\d+)个月)?", _c)
                 if _m:
                     _mo = int(_m.group(2) or 0)
@@ -2147,12 +2097,10 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
             # 一致率 1.2%（80 行双源）——伪源，InTimeTag 才是真源；
             # 采首个（两段中转行各带时取首段，与 best_ci=classinfor[0]
             # 首段配对同律，last-wins 会让口径漂到末段）；脏词面弃。
-            # 聚集哨（量化触发线）：100% 曾连续两代 12 行聚集于
             # 同一远期航线——「100% 占比高」本身不定性（真源多值
             # 87/90/83 在案，三形态不可分辨）。快照聚集（连续多代
             # 同航线 100% 单值）只是必要观察信号：远期航线待观察
             # 航班少，快照面天然窄化，聚集可长期在场而非粗化——
-            # 3 代触发线曾到达，DB 全天值域裁决为多值 {100,87,97}
             # 非塌缩。处置的充分条件=全天/全史值域塌缩单值（全库
             # 值域终审，恒档占位分界律）；值域多值在场时只观察不
             # 置空（读层恒档置空需历史值域零误杀证据先备）
@@ -2199,7 +2147,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                         # 跨天中转免费住宿的 aset 层独立载体：可与政策
                         # 级 nt=10 双现行，也可单独在场（该行全部政策
                         # 无 nt=10 实证）——按「与 nt=10 同义不收」
-                        # 排除曾让这类行的权益词永久缺失；归一为
                         # hotel_free 同串（labels 去重自洽，零新键）
                         hotel_free = True
                     elif _c and _c in ("宠物友好", "绿色飞行奖里程",
@@ -2278,7 +2225,7 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                                        "晚安长水",
                                        "经兰飞如意行权益",
                                        '享“皖美中转”休息室服务'):
-                        if _c not in labels:   # aset 同词重复去重（P2-8）
+                        if _c not in labels:
                             labels.append(_c)
             if has_wifi:
                 labels.append("机上Wi-Fi")
@@ -2301,13 +2248,10 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
             # transitServiceId_5）——G_* 形态新码（如 G_DRD）出现且载体
             # 行有独占中文词面（root.filterlst 字典条目或 aset 同行独占）
             # 时按同律收编，无独占词面维持不采。
-            # r311 复核增补：G_DRD「当日达」与 depDate==arrDate 53/53
             # 全等=派生零增量不采；翻身条件精化为「G_DRD 出现在跨天行」
             # （词面与日期对背离=渠道语义事件，届时按事件定性）。
-            # r312 渠道调研增补（transitServiceId_4「赠中转酒店」）：
             # 244 行仅旧代单行在场（2027 档 4 dump 0 次），载体行
             # nt=103/aset 中转住宿/nt=103 三源全空=无既有出口承载、
-            # 渠道字典词有读者词面——跨轮复现 ≥2 代再按 _5 同律
             # 「fcode 直映静态白名单」收编（不引根级 filterlst 字典
             # 防漂移），本轮维持观察
             if refund_free:
@@ -2371,7 +2315,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                         # 单行整体取用不混拼（同价同舱位多政策行李额
                         # 可不同，跨行拼装=误导；首行全无效属防御面
                         # 漂移场景——dump 251/251 每政策恒 4 家族各 1
-                        # 且全值域内，生产不可达，Soldier P2-1 备案）
                         if _kg is not None:
                             baggage = ("无免费托运" if _kg == 0
                                        else f"免费托运{_kg}KG")
@@ -2410,7 +2353,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
             # 按段全元素扫描：classinfor 元素=按段舱位（cis 数==段数
             # 222/223 dump 直证；pid trlinfos 段级 (price,grade) 求和
             # 等于 tprice 的同产品子集佐证），任一段的受限票都使整程不可购——旗标
-            # 曾恒挂第二段元素而首元素门永不命中（「限协议」落地零出勤
             # 根因；冻结 dump 旗标行漏采面 5/21）。结构门：cis 数==段数
             # 才全元素扫，形态不符（未证形状）维持首元素宁缺勿错
             _mems = []
@@ -2431,9 +2373,7 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                     # 两旗标（词表成员判定，逗号串/分
                     # 元素两形态同门）：HighRisk=riskPolicy 第二源
                     # （这些行 nt=104 报价载荷全部空转，语义只此一
-                    # 载体，双 dump 12/218 复现）；PremiumEcoProduct=
                     # 超级经济舱产品标记（S 舱深折扣+座椅倾斜 100°，
-                    # 档位语义零既有出口，双 dump 5/218 复现）。两者都
                     # 随最低价政策配对——旗标挂别的政策时行价未必是
                     # 该政策价，挂行级即误导（nt=104 价门同律）
                     if "HighRisk" in _words:
@@ -2485,23 +2425,19 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                             prate = None   # 脏值弃宁缺勿错
                         break
             # 0 占位挡（组合中转无单航班真值，DB 实证 6 行
-            # prate='0' 流入曾渲染「准点0%」假数据；消费端
             # prate_txt 同守卫通吃存量行）
             prate = str(int(prate)) if isinstance(prate, (int, float)) and float(prate) > 0 else ""
             # 真源覆盖（上方 aset 遍历的 InTimeTag）：classinfor.prate/
             # nt=1 源仅作兜底，InTimeTag 有值即覆盖（{100,97} 两档伪源
             # 与真值大面积背离，交叉一致率仅 1.2%）；InTimeTag 下发 0%
             # 系组合/codeshare 行填槽占位（结构性，与上方 0 值挡同律），
-            # 连同伪源一并置空——伪源 100 借 0 占位兜底落库曾渲染「准点
             # 100%」，比「准点0%」更隐蔽
             if _intime is not None:
                 prate = str(_intime) if _intime > 0 else ""
             meal = str(ci.get("meal") or "").strip()
-            # cgrd 数字→词存在代际不稳定性：r256 两份冻结 dump 五面
             # 实证当前代 2=公务舱（nt=4 词面 69/69「公务舱」且「头等
             # 舱」全 dump 0 例、cgrd=1 零出场、nt=2 舱位字母 C/D/I/R/
             # Q/Z 公务族 F/A 零出场、tprice p50≈经济舱 2.2×），旧代
-            # CA8564「全班仅剩头等 9900」时代 2 曾=头等——渠道词面
             # （fnotelst nt=4）是唯一权威，数字映射只在词面复验通过期
             # 内有效，每轮全量键 diff 复验（LESSONS 廿四§10 防线）
             cgrd_cn = {0: "经济舱", 1: "公务舱", 2: "公务舱"}
@@ -2518,7 +2454,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
             # 同楼）；bsname 实测为裸楼名（「T3」/「T5」，dump 实证），
             # 与 qunar「咸阳T3」形态不同源勿混同。仅中转行落值防与
             # arr/dep 歧义。兜底改值级（调研④：dportinfo 在场
-            # 但 bsname 空串时 dict 级 or 曾不回退）
             trans_term = ""
             if is_transfer and len(segs) > 1:
                 trans_term = (str((segs[1].get("dportinfo") or {})
@@ -2533,7 +2468,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                 labels.append(_lure)
             for _al in self._alliance_tags(obj, fnos):
                 labels.append(_al)
-            # 时区戳（r325，INTL_DESIGN §1.2）：起降机场各自算对 UTC
             # 偏移，两端已知且不同才落键——纯国内对（同 UTC+8）朴素差
             # 本就正确，落键白占 schema；跨区对（PVG+480/NRT+540）不
             # 落键会让 flightnorm 国际档被 naive 渠道时长骗过 ±时区差。
@@ -2553,12 +2487,10 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                 **({"tz_dep": _tz_dep, "tz_arr": _tz_arr}
                    if _tz_dep is not None and _tz_arr is not None
                    and _tz_dep != _tz_arr else {}),
-                # 「属性不适用即落空串」残留族无值不落键（r241 观测
                 # 立案 10 键收口，缺席≡空串消费端等价；中转/有值照落）。
                 # 观察哨（transCity 码形态混入）：渠道偶发把三字码
                 # （JGS/LYA/YCU 形）直接下进 city 槽（14 天窗 12 行，
                 # 恰卡经停/中转航线），直出渲染读者不可读——量爬升或
-                # 稳定复现即立项走 AIRPORT_NAME_CN 归一同律；零星
                 # 个位数维持观察不动笔
                 **({"transCity": trans} if trans else {}),
                 **({"crossDayDesc": cross} if cross else {}),
@@ -2575,7 +2507,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                 **({"layoverSrc": lay_src} if lay_min else {}),
                 "cabin": cabin_cn,
                 **({"plane": craft} if craft else {}),
-                # prate 无值不落键（r241 同族残留收口，r311 观测
                 # post-start 空串 179 例；缺席≡空串消费端等价）
                 **({"prate": prate} if prate else {}),
                 **({"meal": meal} if meal else {}),
@@ -2603,7 +2534,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                 # 舱别词面（bizCabin，渲染端缺省回退「公务」兼容
                 # 存量行）
                 **({"bizPrice": int(biz_price),
-                    # 舱别词面随 cgrd_cn 同律（r256 勘误：现行代
                     # 2=公务，见上方映射注释）
                     "bizCabin": {1: "公务", 2: "公务"}.get(biz_cgrd, "")}
                    if biz_price is not None else {}),
@@ -2618,23 +2548,17 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                 **({"lurePrice": _lure_p} if _lure_p is not None else {}),
                 # 机龄数字串（tuniu planeAge 同协议）+ 权益标签
                 # （labels 无值不落键：直飞行无标签词面时空串平铺，
-                # r241 观测 18.5% 在案）。
-                # 恒档粗化守卫：渠道对整年机龄恒下发 '5'（r309 首证
-                # dump 恒档；r315 备案「部分粗化」挂哨并定触发线=值域
-                # 塌缩单值或占比 >80% 持续；r318 双口径普查证实逐日
                 # 供给连续 7 天 100% 恒 '5'（自然基线占比 0-2%），双线
                 # 到达）→ 格式化后精确 '5' 读层置空。带月形态（'5.9'）
                 # 与其他整年照落——恒档下发只在整年无月形态，月成分
-                # 是真机龄可分辨形态，防误杀。撤守卫条件=逐日 '5' 占
+                # 是真实机龄可分辨形态，防误杀。撤守卫条件=逐日 '5' 占
                 # 比回落（渠道恢复多值下发），移除常量即恢复复采。
-                # 无值不落键（r310 观测：空串占位平铺 8,209/25,228
                 # 元素；门 != "" 非 truthy，「机龄0年」显式真值照落）
                 **({"planeAge": plane_age}
                    if plane_age not in ("", _PLANEAGE_COARSE) else {}),
                 **({"labels": "·".join(labels)} if labels else {}),
                 # 平均延误 int 分钟（tuniu avgDelay 同协议，webui
                 # 明细次行消费端已在）+ 连廊率百分数数字——无值不
-                # 落键同上律（r310 观测空串平铺 10,493/25,228 元素，
                 # 与 tongcheng `!= ""` 门对齐；0 分钟照落）
                 **({"avgDelay": avg_delay} if avg_delay != "" else {}),
                 # 中转行李直挂（仅中转行置值；显式证据优先序：政策级
@@ -2698,7 +2622,6 @@ class CtripCrawler(WeekCalendarMixin, BaseCrawler):
                 # pid 数字手提额词面（手提NKG·M件，与 baggage 同门同落；
                 # 廉航「无托运但有手提」比价面的手提侧）
                 **({"carryon": carryon} if carryon else {}),
-                # 经济舱「公布运价」撤采（r254 定谳）：pid items.L_Y_Price
                 # 经双源 raw 对照实为卖价镜像（与行价恒等、深折行也不含
                 # 全价），与 tuniu bcTaxExclusiveFare（税前公布价）跨渠道
                 # 不对等——原「跨渠道对等」承诺失真，恒等镜像零信息增量

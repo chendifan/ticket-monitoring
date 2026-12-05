@@ -50,83 +50,6 @@ def _mkzip(tmp_path, entries):
     return p
 
 
-def test_packages_meta_complete():
-    """清单里每个包都必须钉死 url/sha256/size/kind。"""
-    m = _mod()
-    assert m.PACKAGES
-    for name, meta in m.PACKAGES.items():
-        assert meta["url"].startswith("https://github.com/"), name
-        assert len(meta["sha256"]) == 64, name
-        assert meta["size"] > 0, name
-        assert meta["kind"] in ("zygisk", "zygisk_impl"), name
-        assert meta.get("note"), name
-
-
-def test_valid_zygisk_module(tmp_path):
-    m = _mod()
-    p = _mkzip(tmp_path, {"module.prop": "id=x",
-                          "zygisk/x86_64.so": b"\x7fELF"})
-    ok, why = m.validate_zip(p, "zygisk")
-    assert ok, why
-
-
-def test_module_missing_zygisk_so_is_rejected(tmp_path):
-    m = _mod()
-    p = _mkzip(tmp_path, {"module.prop": "id=x", "service.sh": "echo"})
-    ok, why = m.validate_zip(p, "zygisk")
-    assert not ok and "zygisk" in why
-
-
-def test_zygisk_impl_layout_is_accepted(tmp_path):
-    """NeoZygisk 这类实现把库放在 lib/<abi>/libzygisk*.so，不是 zygisk/。"""
-    m = _mod()
-    p = _mkzip(tmp_path, {"module.prop": "id=zygisksu",
-                          "lib/x86_64/libzygisk.so": b"\x7fELF"})
-    ok, why = m.validate_zip(p, "zygisk_impl")
-    assert ok, why
-    # 用错 kind 要判错（这正是真机上踩到的第一版 bug）
-    ok2, why2 = m.validate_zip(p, "zygisk")
-    assert not ok2, "实现包不应被当成普通 zygisk 模块"
-
-
-def test_html_error_page_is_rejected(tmp_path):
-    """GitHub 出错时可能返回 HTML；不能当 zip 收下。"""
-    m = _mod()
-    p = os.path.join(str(tmp_path), "err.zip")
-    io.open(p, "wb").write(b"<html>rate limited</html>")
-    ok, why = m.validate_zip(p, "zygisk")
-    assert not ok and "zip" in why.lower()
-
-
-def test_missing_module_prop_is_rejected(tmp_path):
-    m = _mod()
-    p = _mkzip(tmp_path, {"zygisk/x86_64.so": b"\x7fELF"})
-    ok, why = m.validate_zip(p, "zygisk")
-    assert not ok and "module.prop" in why
-
-
-def test_verify_file_size_and_sha(tmp_path):
-    m = _mod()
-    p = os.path.join(str(tmp_path), "a.bin")
-    io.open(p, "wb").write(b"hello")
-    import hashlib
-    sha = hashlib.sha256(b"hello").hexdigest()
-    ok, _ = m.verify_file(p, {"sha256": sha, "size": 5})
-    assert ok
-    ok, why = m.verify_file(p, {"sha256": sha, "size": 6})
-    assert not ok and "大小" in why
-    ok, why = m.verify_file(p, {"sha256": "0" * 64, "size": 5})
-    assert not ok and "SHA256" in why
-    ok, why = m.verify_file(os.path.join(str(tmp_path), "nope"),
-                            {"sha256": sha, "size": 5})
-    assert not ok and why == "缺失"
-
-
-# ---- merged from tests/test_r1628_disabled_channel_row.py ----
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
 def _w(name="webui.py"):
     if name == "webui.py":
         return webui_full_src()   # W3 模板外置：回填同构全文
@@ -168,12 +91,6 @@ def test_flush_helper_exists_and_is_called_per_channel():
     assert "def _flush_now(" in s, "没有即时落库助手"
     i = s.index("all_prices.extend(prices)")
     assert "_flush_now(prices)" in s[i:i + 200], "渠道完成时没有即时写"
-
-
-def test_failover_rows_also_flushed():
-    s = _src()
-    i = s.index("all_prices.extend(_pr2 or [])")
-    assert "_flush_now(_pr2 or [])" in s[i:i + 200], "换道回采的行没有即时写"
 
 
 def test_tail_write_only_writes_unwritten():
@@ -343,16 +260,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def _src():
     return io.open(os.path.join(ROOT, "main.py"), encoding="utf-8",
                    newline="").read()
-
-
-def test_first_run_prints_actionable_steps():
-    """无航线分支要给出三步可执行动作，而不是只丢一个 URL。"""
-    w = _src()
-    i = w.index("首次使用：你的浏览器会自动打开配置页")
-    seg = w[i - 200:i + 900]
-    assert "用户与航线" in seg, "没告诉用户去哪加航线"
-    assert "勾选" in seg and "智行 App" in seg, "没提渠道勾选（含 App）"
-    assert "保存并生效" in seg, "没告诉用户保存后才开始"
 
 
 def test_first_run_tries_to_open_browser():

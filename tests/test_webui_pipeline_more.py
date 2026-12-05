@@ -61,7 +61,7 @@ def test_main_records_each_task_and_query():
 def test_health_panel_renders_timing_line():
     assert "const _timeline=(()=>{" in SRC
     # 不再钉"紧邻"：中间可能插别的读数行（T60 插了 `_degradeLine`）。
-    # 守的仍是「耗时行进了右栏，且在换道成效之后」。
+    # 守的仍是「耗时行进了右栏，且在其它读数行之后」。
     i_f = SRC.index("+_fostats")
     i_t = SRC.index("+_timeline")
     assert i_t > i_f, "耗时行没进右栏（或顺序反了）"

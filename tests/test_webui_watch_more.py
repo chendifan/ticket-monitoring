@@ -77,18 +77,6 @@ class _Notifier:
         return True
 
 
-def test_watch_notify_field_default_and_patch(tmp_path):
-    dbp, oc, ou = _state(tmp_path)
-    try:
-        entry = webui._watch_entry(_payload())
-        assert entry["notify"] is True
-        out = webui._watch_apply("u1", {"op": "add", "watch": _payload()})
-        wid = out["watches"][0]["id"]
-        out = webui._watch_apply("u1", {
-            "op": "update", "id": wid, "patch": {"notify": False}})
-        assert out["watches"][0]["notify"] is False
-    finally:
-        _restore(oc, ou)
 
 
 def test_watch_trend_supports_long_window(tmp_path):

@@ -47,7 +47,6 @@ def test_static_matrix_label_rule():
     with io.StringIO(webui_full_src()) as f:
         src = f.read()
     assert "#searchview .srx-mxcard .pn img.bic{display:none!important}" in src
-    assert "「去哪儿 App」" in src
 
 
 

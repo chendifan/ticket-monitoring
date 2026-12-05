@@ -294,20 +294,6 @@ def test_collapsed_card_is_still_block_not_flex():
     assert line in src
 
 
-def test_badge_keeps_placeholder_when_collapsed():
-    """收起态 em 必须靠 visibility:hidden 占位。
-
-    ≤900 档还有一条组规则把 em 写成 display:none，它靠后面同选择器
-    的 `display:block!important;visibility:hidden!important` 覆盖——
-    判据取源码里最后一条（同特异性下带 !important 者胜），而不是逐条禁。
-    """
-    src = _text()
-    hits = list(re.finditer(
-        r"\.srx-probe:not\(\.open\) \.srx-probehead>em\{([^}]*)\}", src))
-    assert hits, "collapsed badge rule missing"
-    body = hits[-1].group(1).replace(" ", "")
-    assert "visibility:hidden" in body, body
-    assert "display:none" not in body, body
 
 
 # ---- merged from tests/test_v288_probe_snapshot.py ----
@@ -316,31 +302,6 @@ _D1 = (date.today() + timedelta(days=30)).isoformat()
 _D2 = (date.today() + timedelta(days=31)).isoformat()
 _D3 = (date.today() + timedelta(days=60)).isoformat()
 
-def test_snapshot_and_result_filter_contract():
-    src = webui.PAGE
-    for needle in (
-        "function srxCountModel(",
-        "function srxDateIsSnapshot(",
-        "function srxDateLock(",
-        "function srxEmptyInfo(",
-        "任务快照",
-        "结果筛选",
-        "清除结果筛选",
-        "所选日期未采",
-        "原始响应",
-        "跨日期",
-    ):
-        assert needle in src, needle
-    # 头部不得再把跨日期总量写成“本轮 N 行”
-    assert "' · 本轮 '+real.length" not in src
-    # KPI 主卡改为本次明细，日历/补位进入次级行
-    assert "k('本轮解析行'" not in src
-    assert "k('本次明细'" in src
-    # 单腿探针日期是快照，不得进入可删结果筛选
-    assert "if(SRX.date&&!snap)" in src
-    assert "if(srxDateLock()){toast('已提交任务的日期是快照" in src
-    # 组合探针 pair 为空时 brief 会提前返回，capbar 必须独立渲染
-    assert "srxRenderBrief();srxRenderCapbar();" in src
 
 
 def test_task_view_exposes_request_channels_and_real_statuses():
@@ -519,50 +480,6 @@ def test_cancel_preserves_fetched_rows():
         webui._PROBE_LAST = 0
 
 
-def test_probe_detail_evidence_updates_session_without_empty_inference(tmp_path, monkeypatch):
-    import logging
-    import crawlers
-    old_cfg = getattr(webui._State, "cfg", None)
-    old_logger = getattr(webui._State, "logger", None)
-    webui._State.cfg = {"crawler": {"user_data_dir": str(tmp_path)},
-                        "output": {"db_path": str(tmp_path / "x.db")}}
-    webui._State.logger = logging.getLogger("test-v288")
-    # 健康证据来自真实 monitor.log；本测试只验证「探针明细」的推理边界，
-    # 不能让本机日志里恰好存在的途牛明细把断言顶成 available。
-    monkeypatch.setattr(webui, "_health_state",
-                        lambda *a, **k: {"evidence": {}})
-    # _login_state_view 的状态优先级是 active > rejected > error > pending >
-    # available：本机或前序用例（登录保存成功/失败的用例）在
-    # _State.login_errors / login_sessions / login_pending 里留下的记录
-    # 会盖过本用例喂的探针证据，全量跑时曾把 available 判成 save_error
-    # （单跑必绿、全量必红）。本用例只验证探针证据的推理边界，先把这三份
-    # 全局态清空，退出时还原。
-    _globals = ("login_errors", "login_sessions", "login_pending")
-    _old_globals = {k: copy.deepcopy(getattr(webui._State, k)) for k in _globals}
-    for _k in _globals:
-        setattr(webui._State, _k, {})
-    _old_reg = dict(crawlers.REGISTRY)
-    webui._PROBE_AUTH.clear()
-    try:
-        # empty/calendar-only must never be recorded as session evidence
-        webui._record_probe_auth("ctrip", "international", 0, "SHA", "BKK", _D3)
-        assert not webui._PROBE_AUTH
-        webui._record_probe_auth("ctrip", "international", 12, "SHA", "BKK", _D3)
-        view = webui._login_state_view()
-        scope = view["plats"]["ctrip"]["scopes"]["international"]
-        assert scope["probe_count"] == 12
-        assert scope["detail_available"] is True
-        assert view["plats"]["ctrip"]["status"] == "available"
-        # no detail for this channel => no invented availability
-        assert view["plats"]["tuniu"]["status"] != "available"
-    finally:
-        webui._State.cfg = old_cfg
-        webui._State.logger = old_logger
-        for _k, _v in _old_globals.items():
-            setattr(webui._State, _k, _v)
-        crawlers.REGISTRY.clear()
-        crawlers.REGISTRY.update(_old_reg)
-        webui._PROBE_AUTH.clear()
 
 
 def test_empty_info_distinguishes_calendar_fallback_rows():

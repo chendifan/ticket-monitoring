@@ -44,7 +44,6 @@ def new_client(impersonate="chrome", **kwargs):
     """
     imp = (IMPERSONATE_DEFAULT if impersonate is None
            else str(impersonate or "").strip())
-    # **默认不走系统/环境代理**（2026-11-06）：httpx 默认 trust_env=True，
     # 会把系统代理（Clash）套上来——既可能把国内站点请求绕到境外出口
     # （风控升档），又会因 NO_PROXY 里带 `[::1]` 之类直接抛 InvalidURL
     # 让渠道整条空转。项目在 special.py / notifier.py 里早已明确

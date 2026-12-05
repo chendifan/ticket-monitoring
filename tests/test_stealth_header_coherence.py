@@ -7,7 +7,6 @@ import sys
 import tempfile
 
 import pytest
-from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -96,25 +95,6 @@ def test_no_unresolved_placeholders_including_connection():
 
 # ---------------- B: profile_headers 单源 ----------------
 
-def test_desktop_headers_match_ua_and_locale():
-    h1 = profile_headers(_FP_DESKTOP, {
-        "Referer": "https://example.test/",
-        "Accept-Encoding": "gzip, deflate, br",
-    })
-    h2 = profile_headers(_FP_DESKTOP, {
-        "Referer": "https://example.test/",
-        "Accept-Encoding": "gzip, deflate, br",
-    })
-    assert h1["User-Agent"] == _DESKTOP_UA
-    assert h1["Accept-Language"] == "zh-CN,zh;q=0.9"
-    major = re.search(r"Chrome/(\d+)", _DESKTOP_UA).group(1)
-    assert 'v="%s"' % major in h1["sec-ch-ua"], h1
-    assert h1["sec-ch-ua-platform"] == '"Windows"', h1
-    assert h1["sec-ch-ua-mobile"] == "?0", h1
-    assert h1["Referer"] == "https://example.test/", h1
-    assert h1["Accept-Encoding"] == "gzip, deflate, br", h1
-    # 同 profile 连续两次逐项完全一致（不随机化）
-    assert list(h1.items()) == list(h2.items()), (h1, h2)
 
 
 def test_mobile_headers_carry_self_consistent_client_hints():

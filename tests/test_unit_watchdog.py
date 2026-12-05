@@ -98,15 +98,6 @@ def test_main_writes_heartbeat():
         "心跳路径不是 data/.heartbeat"
 
 
-def test_watchdog_never_uses_os_kill_on_windows():
-    src = io.open(os.path.join(ROOT, "tools", "watchdog.py"),
-                  encoding="utf-8").read()
-    i = src.index("def pid_alive(")
-    seg = src[i:i + 1200]
-    assert "tasklist" in seg, "Windows 分支没用 tasklist"
-    if "os.kill(int(pid), 0)" in seg:
-        j = seg.index("os.kill(int(pid), 0)")
-        assert seg[:j].rstrip().endswith("try:"), "os.kill 不在 POSIX 分支"
 
 
 # ---- merged from tests/test_r1780_watchdog_decide_order.py ----

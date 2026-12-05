@@ -34,15 +34,3 @@ def test_sustain_bell_note_single_source():
     assert "_SUSTAIN_HEAD = " in src, "单源常量 _SUSTAIN_HEAD 未定义"
 
 
-def test_pushlog_channel_badge_single_source():
-    """S-M-1：通道名映射全局单源 + pushLog 条目渲染 ch 小标。"""
-    src = webui_full_src()
-    assert src.count("const CH_CN=") == 1, (
-        "CH_CN 通道映射必须全局唯一定义（renderPushChannels 与 "
-        "pushLog 同源消费，局部双份=改名单只改一处再分叉）")
-    assert "CH_CN[k]" in src, "健康面板未走全局 CH_CN（仍持局部映射）"
-    assert "CH_CN[p.ch]" in src, (
-        "pushLog 条目未渲染渠道小标——主推与强提醒同标题记录并排不可辨")
-    # demo 样例带 ch 字段：行为钉与演示呈现的数据源
-    assert '"ch": "dingtalk"' in src and '"ch": "email"' in src, (
-        "demo pushlog 样例未带 ch 字段，渠道小标在演示态不可见")

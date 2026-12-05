@@ -6,8 +6,7 @@ The UI must not turn an absent round or an unclassified failure into a green
 cookie-state hint; no network calls and no synthetic log lines live here.
 """
 # 渠道集合与中文名统一来自 core/channels.py（单一事实源）：
-# 曾在此另写一份，新增渠道时漏改就会出现「能采但界面露裸 id」。
-from core.channels import APP_CHANNELS, BROWSER_CHANNELS, CHANNEL_CN as CN  # noqa: E402
+from core.channels import BROWSER_CHANNELS, CHANNEL_CN as CN  # noqa: E402
 
 PLATFORMS = BROWSER_CHANNELS
 
@@ -18,7 +17,6 @@ _LOGIN = ("未登录硬拒", "请登录", "需登录", "登录失效", "会话�
 _EMPTY = ("没有查询到符合条件的航班", "未查询到", "无航班", "no flight")
 _TIMEOUT = ("超时", "timeout")
 # **本机环境故障**（不是渠道的问题）：代理挂了、DNS 不通、浏览器进程被关。
-# 真账本实证（2026-11-01，fliggy H5）：note 写着
 # `Page.goto: net::ERR_PROXY_CONNECTION_FAILED`，健康卡却归成「抓取失败
 # （原因待核对）」并建议「打开原站核实 IP/风控/登录」——把**我们自己的
 # 代理故障**指成渠道风控，用户会去换网络/重登，问题却在本机。
@@ -65,7 +63,6 @@ def classify_round(plats, login=None, cookie=None,
         ck = str(cookie.get(p) or "")
         # 账本里的滑块拦截（`fetch_paths`）与「本轮日志」是两份事实：
         # 同一轮另一张成功时整轮是 ok，卡若只看日志就写「最近一轮正常」，
-        # 而搜索路径实际被滑块挡着（现场 2026-11-01 22:21 途牛 PC）。
         _ch = lg.get("challenge") or {}
         _ch_cap = _ch if str(_ch.get("kind") or "") == "captcha" else {}
         # 登录态失效**优先于**「本轮未扫描」：快照已失效时，等下一轮也没用，
@@ -73,7 +70,7 @@ def classify_round(plats, login=None, cookie=None,
         # 而账本早已是 login）。
         _expired = bool(lg.get("needs_login") or lg_status == "login_required")
         _act = ("去「渠道登录」内嵌画面重新登录"
-                if p in APP_CHANNELS else "重新登录并保存会话")
+ if False else "重新登录并保存会话")
         if not rp:
             if _ch_cap:
                 c = _card(p, "captcha", "需要人工验证",

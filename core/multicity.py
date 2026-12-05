@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """多程行程的数据契约（存储层已接，采集/配置/UI 尚未接）。
 
-口径（十渠道能力矩阵，docs/APP_CHANNELS.md）：
 - 2–4 段；每段 from/to/date；
 - 行级 extra 必须带 tripType="MC"、legs、totalBasis；
 - 只接受渠道页面自报的整单总价；legs 里出现 price/total 一律拒绝，

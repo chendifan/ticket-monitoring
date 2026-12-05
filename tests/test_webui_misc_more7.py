@@ -376,7 +376,7 @@ class TestXrowWrapMobile:
         assert '（本行已是同班最低）' in src
 
     def test_conclusion_before_chain(self):
-        """结论句前置于渠道链（真机 390 实测：colspan td 宽=全表宽，
+        """结论句前置于渠道链（生产页 390 行实测：colspan td 宽=全表宽，
         white-space:normal 只在链长超过全表宽时才折行——三渠道链
         ~470px < 690px 单行放得下，结论句仍藏视口外 ~200px 须横滚；
         前置后结论句恒贴链头（xrow 已退出首列吸附，链头=滚动零位）。"""

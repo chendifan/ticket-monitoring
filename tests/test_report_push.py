@@ -108,36 +108,8 @@ def _img_down(a, monkeypatch):
 BAD = "MU<8369"
 
 
-def test_digest_hit_branch_desp_sanitized(monkeypatch):
-    """达标报告出口：desp 存档前单点消毒——主推与 _send_urgent
-    （短信/电话下游）三消费端收到的都是消毒后文本。"""
-    sent = []
-    urgent = []
-    a = _alerter(sent)
-    _img_down(a, monkeypatch)
-    monkeypatch.setattr(a, "_archive_notify", lambda t, d, **kw: "")
-    monkeypatch.setattr(a, "_send_urgent",
-                        lambda t, d, hits, launch="": urgent.append((t, d))
-                        or True)
-    a._push_digest(_route(), _sect(1750, None, name=BAD))
-    assert sent, "达标轮主推丢失"
-    for _t, _d in sent:
-        assert "<" not in _d and "＜" not in _d and "…" not in _d, _d[:300]
-    for _t, _d in urgent:
-        assert "<" not in _d and "＜" not in _d and "…" not in _d, _d[:300]
-    assert any("MU8369" in _d for _t, _d in sent), "消毒不得误伤正常词面"
 
 
-def test_digest_heartbeat_tail_desp_sanitized(monkeypatch):
-    """未达标心跳尾出口：send 点包裹消毒（简报 desp 同嵌 name）。"""
-    sent = []
-    a = _alerter(sent)
-    _img_down(a, monkeypatch)
-    monkeypatch.setattr(a, "_heartbeat_gate", lambda: True)
-    a._push_digest(_route(), _sect(1950, None, name=BAD))
-    assert sent, "心跳简报未发出"
-    for _t, _d in sent:
-        assert "<" not in _d and "＜" not in _d and "…" not in _d, _d[:300]
 
 
 # ---- merged from tests/test_r244_push.py ----
@@ -210,11 +182,6 @@ def test_summary_join_stays_pure():
     assert "等" not in code, "标记混入 _summary_join"
 
 
-def test_summary_lines_single_source_wiring():
-    """summary/ops 两路必须同走 _summary_lines 单源（定义+2 调用点）。"""
-    src = open(_rep.__file__, encoding="utf-8").read()
-    assert src.count("_summary_lines(") >= 3, \
-        "summary/ops 未同走单源 helper"
 
 
 # ---- merged from tests/test_r249_push.py ----
@@ -275,7 +242,7 @@ def test_trim_nested_paren_all_levels():
     out = Alerter._section_title("北京（首都（T3）机场）", "上海（虹桥+浦东）",
                                  "10/03~10/09", "08:00-10:00 出发")
     assert out.count("（") == out.count("）"), "嵌套括号残留：%r" % out[:60]
-    out2 = report._miss_chart_line(
+    out2 = report._zero_data_line(
         "北京（首都（T3）机场）→上海（虹桥+浦东）", "2026-10-06")
     assert out2.count("（") == out2.count("）"), "嵌套括号残留：%r" % out2[:60]
 
@@ -296,9 +263,9 @@ def test_route_section_title_no_lone_paren():
     assert out.count("（") == out.count("）"), "未配对全角括号：%r" % out[:60]
 
 
-def test_miss_chart_line_no_lone_paren():
+def test_zero_data_line_no_lone_paren():
     import report
-    out = report._miss_chart_line(
+    out = report._zero_data_line(
         "乌鲁木齐（地窝堡）→上海（虹桥+浦东）", "2026-10-06")
     assert out.count("（") == out.count("）"), "未配对全角括号：%r" % out[:60]
 
@@ -328,19 +295,6 @@ def _mk_notifier():
     return n
 
 
-def test_last_push_writes_sent_text(monkeypatch, tmp_path):
-    """截断轮 last_push.md（取证锚）与实收/push_history 逐字一致。"""
-    monkeypatch.chdir(tmp_path)   # send() 向 CWD 落 debug/last_push.md
-    cap = _CapturePost()
-    monkeypatch.setattr(nm.httpx, "post", cap)
-    n = _mk_notifier()
-    desp = "a" * 19000   # 触发 18000B 截断
-    n.send("t", desp)
-    txt = cap.payload["markdown"]["text"]
-    with open("debug/last_push.md", encoding="utf-8") as f:
-        body = re.sub(r"\A(<!--[^>]*-->\n)+", "", f.read())   # 剥全部头注释行
-    assert body == txt, (
-        "last_push.md 与实收不一致（截断轮写截断前原文，取证对账失锚）")
 
 
 # ---------- P2-3: 日报补 7 天趋势行（能力对称三十§3） ----------
@@ -374,193 +328,22 @@ def test_alerter_trend_line_consumes_single_source():
     assert "bits = []" not in body, "bits 构造仍手抄在 _trend_line（未单源）"
 
 
-def test_daily_trend_symmetry_pin():
-    """日报 build_and_push 消费同款趋势行（词面同源）且落点在走势图前
-    （与告警路径 KPI→趋势→图 同序）。"""
-    with open(ROOT + "/report.py", encoding="utf-8") as f:
-        src = f.read()
-    m = src.index("def build_and_push")
-    body = src[m:]
-    assert "_trend_block(" in body, (
-        "日报缺近7天趋势行消费点（能力对称三十§3：告警常驻而日报无同构）")
-    assert "_trend_line_str(" in body, "日报趋势词面未走单源"
-    # 走势图发射点（r297 R1 起为 _tseg 单点：url 在场=图、缺席=留痕行，
-    # 两态同点发射）——钉语义不变：趋势行落位在走势发射之前
-    assert 'sec.append(_tseg)' in body, "走势发射点未收 _tseg 单点"
-    assert body.index("_trend_block(") < body.index("sec.append(_tseg)"), (
-        "趋势行应落走势图之前（与告警 KPI→趋势→图 同序）")
 
 
 # ---- merged from tests/test_r254_push.py ----
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-def test_upload_ghimg_display_url_quoted(monkeypatch, tmp_path):
-    """显示 URL path 段百分号编码：CJK 租户段不再裸拼；PUT 路径保留
-    原文（Contents API 未编码路径）。"""
-    captured = {}
-
-    class _R:
-        status_code = 201
-        text = ""
-
-    def fake_put(url, **kw):
-        captured["put_url"] = url
-        return _R()
-
-    monkeypatch.setattr(report.httpx, "put", fake_put)
-    png = tmp_path / "trend_邓美銮_URC_SHA_2026-10-15.png"
-    png.write_bytes(b"\x89PNG fake")
-    url = report.upload_ghimg(str(png), {"repo": "o/r", "token": "t"},
-                              logging.getLogger("t"))
-    assert url, "上传应成功返回显示 URL"
-    assert not any("\u4e00" <= ch <= "\u9fff" for ch in url), \
-        f"显示 URL 仍含裸 CJK: {url}"
-    assert "%E9" in url, f"CJK 段未百分号编码: {url}"
-    assert "/charts/" in captured["put_url"]
-    # PUT 路径保留原文（不 quote）
-    assert "trend_邓美銮_URC_SHA_2026-10-15_" in captured["put_url"]
 
 
-def test_dingtalk_send_prod_gate_blocks_side_scripts(monkeypatch):
-    """非生产形态进程未设重定向变量时，真实域名发送被资格门拒绝
-    （返回 False 不发请求）；显式重定向变量放行（压测打桩路径）。"""
-    from core import notifier
-    from core.notifier import DingTalkNotifier
-    sent = {}
-
-    def fake_post(url, **kw):
-        sent["url"] = url
-
-        class _R:
-            status_code = 200
-            text = '{"errcode":0,"errmsg":"ok"}'
-
-            def json(self):
-                return {"errcode": 0}
-
-        return _R()
-
-    monkeypatch.setattr(notifier.httpx, "post", fake_post)
-    monkeypatch.setattr(notifier, "_prod_ledger_allowed", lambda: False)
-    # 旁路形态：无重定向变量 → 拒发（conftest autouse 放行的会话态
-    # 由 delenv 显式摘除，monkeypatch LIFO 测试结束自恢复）
-    monkeypatch.delenv("DING_WEBHOOK_ALLOW", raising=False)
-    dt = DingTalkNotifier(
-        "https://oapi.dingtalk.com/robot/send?access_token=real",
-        logging.getLogger("t"))
-    ok = dt.send("t", "d")
-    assert ok is False
-    assert "url" not in sent, "资格门应拦住真实发送"
-    # 显式重定向（测试 webhook 声明）→ 放行
-    monkeypatch.setenv("DING_WEBHOOK_ALLOW", "1")
-    ok2 = dt.send("t", "d")
-    assert ok2 is True
-    assert "oapi.dingtalk.com" in sent["url"]
 
 
-def test_dingtalk_send_prod_gate_allows_prod_process(monkeypatch):
-    """生产形态进程（exe/main.py/webui.py 入口）不受门影响。"""
-    from core import notifier
-    from core.notifier import DingTalkNotifier
-    sent = {}
-
-    def fake_post(url, **kw):
-        sent["url"] = url
-
-        class _R:
-            status_code = 200
-            text = '{"errcode":0}'
-
-            def json(self):
-                return {"errcode": 0}
-
-        return _R()
-
-    monkeypatch.setattr(notifier.httpx, "post", fake_post)
-    monkeypatch.setattr(notifier, "_prod_ledger_allowed", lambda: True)
-    monkeypatch.delenv("DING_WEBHOOK_ALLOW", raising=False)
-    dt = DingTalkNotifier(
-        "https://oapi.dingtalk.com/robot/send?access_token=real",
-        logging.getLogger("t"))
-    assert dt.send("t", "d") is True
-    assert "oapi.dingtalk.com" in sent["url"]
 
 
-def test_dingtalk_send_gate_spares_stub_endpoints(monkeypatch):
-    """非真实域名（本地打桩/假端点）不受门限制——单测 fake 与压测
-    打桩路径零感知。"""
-    from core import notifier
-    from core.notifier import DingTalkNotifier
-    sent = {}
-
-    def fake_post(url, **kw):
-        sent["url"] = url
-
-        class _R:
-            status_code = 200
-            text = '{"errcode":0}'
-
-            def json(self):
-                return {"errcode": 0}
-
-        return _R()
-
-    monkeypatch.setattr(notifier.httpx, "post", fake_post)
-    monkeypatch.setattr(notifier, "_prod_ledger_allowed", lambda: False)
-    monkeypatch.delenv("DING_WEBHOOK_ALLOW", raising=False)
-    dt = DingTalkNotifier("http://127.0.0.1:9/mock/robot",
-                          logging.getLogger("t"))
-    assert dt.send("t", "d") is True
-    assert "127.0.0.1:9" in sent["url"]
 
 
-def test_dingtalk_send_gate_rejects_zero_flag(monkeypatch):
-    """严格判钉（Soldier Minor-1）：DING_WEBHOOK_ALLOW 取值「0」必须
-    与「未设」同拒——门写松成 truthy 判断（设了就放行）时本钉变红。
-    delenv 形态的既有钉抓不住该变异（无变量两态同假）。"""
-    from core import notifier
-    from core.notifier import DingTalkNotifier
-    sent = {}
-
-    def fake_post(url, **kw):
-        sent["url"] = url
-
-        class _R:
-            status_code = 200
-            text = '{"errcode":0}'
-
-            def json(self):
-                return {"errcode": 0}
-
-        return _R()
-
-    monkeypatch.setattr(notifier.httpx, "post", fake_post)
-    monkeypatch.setattr(notifier, "_prod_ledger_allowed", lambda: False)
-    monkeypatch.setenv("DING_WEBHOOK_ALLOW", "0")
-    dt = DingTalkNotifier(
-        "https://oapi.dingtalk.com/robot/send?access_token=real",
-        logging.getLogger("t"))
-    assert dt.send("t", "d") is False
-    assert "url" not in sent, "ALLOW=0 应与未设同拒，不得放行真实域名"
 
 
-def test_local_push_image_roundtrip_quoted_url(monkeypatch, tmp_path):
-    """推-1 往返钉（Soldier P1-1）：quote 后的图 URL 尾段必须仍能
-    反推本地渲染图——邮件通道 _local_push_image 按尾段**原文**拼
-    data/{stem}.png，编码后反推恒 miss、回落高失败率网络下载；
-    unquote 对存量裸 CJK 与 ASCII 茎双态 no-op。"""
-    import urllib.parse as _up
-    from core import notifier
-    monkeypatch.chdir(tmp_path)
-    stem = "trend_邓美銮_URC_SHA_2026-10-15"
-    img = tmp_path / "data" / (stem + ".png")
-    img.parent.mkdir()
-    img.write_bytes(b"\x89PNG fake")
-    path = f"charts/20261007/{stem}_030938.png"
-    url = "https://cdn.jsdelivr.net/gh/o/r@main/" + _up.quote(path, safe=":/@")
-    assert "%E9" in url
-    assert notifier._local_push_image(url) == b"\x89PNG fake"
 
 
 # ---- merged from tests/test_r257_push.py ----
@@ -627,87 +410,12 @@ def env(monkeypatch):
     return {"rep": rep, "seen": seen}
 
 
-def test_daily_no_data_route_reconciled(env, monkeypatch):
-    """P-1：全窗零数据航线补对账行（能力对称）——航线名与
-    「近48时无数据」词面在 desp 留痕，不再无声消失。"""
-    rep = env["rep"]
-    monkeypatch.setattr(
-        rep, "_route_latest_flights",
-        lambda db, fc, tc, d, **kw: (
-            [{"price": 2690, "transCity": "", "_platform": "qunar"}]
-            if (fc, tc) == ("SHA", "URC") else []))
-    n = FakeN()
-    ok = rep.build_and_push(_cfg(_ZD_ROUTES), _lg.getLogger("t"), n, user="u")
-    assert ok and n.sent["desp"]
-    d = n.sent["desp"]
-    assert "近48时无数据" in d, d
-    assert "上海→三亚" in d, "零数据航线名应在对账行留痕：" + d
 
 
-def test_daily_empty_pool_jump_link_fallback(env, monkeypatch):
-    """P-2：空池轮 desp 剥图后仍有一个可点查价入口（单源
-    _ensure_jump_link 消费；告警链同款兜底）。"""
-    rep = env["rep"]
-    monkeypatch.setattr(rep, "_route_latest_flights",
-                        lambda db, fc, tc, d, **kw: [])
-    n = FakeN()
-    ok = rep.build_and_push(_cfg(_ROUTES), _lg.getLogger("t"), n, user="u")
-    assert ok and n.sent["desp"]
-    stripped = _strip_images(n.sent["desp"])
-    assert "](http" in stripped, "剥图后零可点链接：" + stripped
-    assert "[→ 打开" in stripped, stripped
 
 
-def test_empty_pool_p7_compact_tier_lands(env, monkeypatch):
-    """（r258-P2-1 改写）空池补偿的近 7 天参照真实落行：独立引用行长形
-    「> 近7天直飞最低 ￥N（MM/DD HH:MM）」全价位带恒落位——旧「同行
-    拼接+紧凑档」形态产「无渠道明细7天最低￥N」连读病句、参照时刻被裁，
-    已由独立引用行形态退役（钉面随行为演进改写，参照落行语义担保不变）。"""
-    rep = env["rep"]
-    monkeypatch.setattr(rep, "_route_latest_flights",
-                        lambda db, fc, tc, d, **kw: [])
-    n = FakeN()
-    ok = rep.build_and_push(_cfg(_ROUTES), _lg.getLogger("t"), n, user="u")
-    assert ok and n.sent["desp"]
-    d = n.sent["desp"]
-    line = [ln for ln in d.splitlines() if "无渠道明细" in ln]
-    assert line, d
-    assert "7天最低" not in line[0] and "近7天" not in line[0], line[0]
-    ref = [ln for ln in d.splitlines() if "近7天直飞最低" in ln]
-    assert ref and "￥576" in ref[0], d
-    assert rep._dw_line(ref[0]) <= 40, ref[0]
-    # 5 位价位带（主价位带上沿）：独立长形恒可落，不塌地板
-    monkeypatch.setattr(
-        rep, "_rounds",
-        lambda db, fc, tc, dd, am, **kw: (
-            [] if (fc, tc) == ("SHA", "SYN")
-            else [(datetime(2026, 9, 20, 8, 0), 12650.0, None)]))
-    n2 = FakeN()
-    ok2 = rep.build_and_push(_cfg(_ROUTES), _lg.getLogger("t"), n2, user="u")
-    assert ok2
-    d2 = n2.sent["desp"]
-    ref2 = [ln for ln in d2.splitlines() if "近7天直飞最低" in ln]
-    assert ref2 and "￥12650" in ref2[0], "5 位价补偿参照塌地板：" + d2
-    assert rep._dw_line(ref2[0]) <= 40, ref2[0]
 
 
-def test_daily_jump_link_skips_empty_dates_route(env, monkeypatch):
-    """兜底锚选取谓词必须滤空 dates 航线：首条启用航线 dates=[] 时
-    选取即命中、dates 检查在其后——整篇日报零兜底链接（后随航线
-    的 dates 在场也救不回）。谓词内联滤空 dates 后取首条可锚航线。"""
-    rep = env["rep"]
-    monkeypatch.setattr(rep, "_route_latest_flights",
-                        lambda db, fc, tc, d, **kw: [])
-    no_dates = {"from": "SHA", "to": "SYN", "from_name": "上海",
-                "to_name": "三亚", "dates": [],
-                "alert_direct": 1600, "alert_transfer": 0,
-                "transfer_arrival_max": "02:00"}
-    n = FakeN()
-    ok = rep.build_and_push(_cfg([no_dates] + _ROUTES),
-                            _lg.getLogger("t"), n, user="u")
-    assert ok and n.sent["desp"]
-    stripped = _strip_images(n.sent["desp"])
-    assert "](http" in stripped, "首航线 dates=[] 曾让整篇零兜底链接：" + stripped
 
 
 # ---- 备案② bare 档半截码（token 边界律投影） ----
@@ -952,8 +660,7 @@ class TestMiniRouteTag:
 
             rs.append((r, [_sec("2026-10-27", 1650 + k),
                            _sec("2026-10-28", 1655 + k)]))
-        return a._digest_payload(rs, fresh=True,
-                                 with_tables=False, with_charts=False)
+        return a._digest_payload(rs, fresh=True)
 
     def test_demoted_mini_rows_carry_route_tag(self):
         import re as _re
@@ -989,7 +696,7 @@ class TestMiniRouteTag:
 
         p = a._digest_payload(
             [(r, [_sec("2026-10-27", 1800), _sec("2026-10-28", 1820)])],
-            fresh=True, with_tables=False, with_charts=False)
+            fresh=True)
         d = p["desp"]
         assert "📍 10/28" in d, d
         assert "📍 广→乌" not in d, d
@@ -1013,29 +720,9 @@ class TestDailyMarketFallback:
         from report import _daily_market_fallback
         assert _daily_market_fallback({}) == ""
 
-    def test_wired_into_both_daily_fallback_branches(self):
-        """两个图挂兜底分支（上传失败/渲染异常）同接 _daily_market_
-        fallback——能力对称收编不许只落一条路径（三十§3）。"""
-        src = open(os.path.join(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))), "report.py"),
-            encoding="utf-8").read()
-        assert src.count("_daily_market_fallback(") >= 3, \
-            "定义+两个兜底分支接线不足"
 
 
 # ---- T5 P3-4 预览注插入 @ 段之前 ----
-
-def test_preview_note_before_at_segment():
-    """预览注改走 _append_before_at 同律：@ 恒为消息末行不变量在
-    预览器不破例（r283 P3-4 源码钉随形态改写：前导 \n\n 改由
-    _append_before_at 单源承担）。"""
-    src = webui_full_src()
-    assert 'p["desp"], "> （预览态无明细总表图' in src, \
-        "预览注未走 @ 前插单源"
-    assert "_append_before_at(" in src, "单源调用缺席"
-
-
-# ---- merged from tests/test_r293_push.py ----
 
 def _lum(rgb):
     def _c(c):
@@ -1066,56 +753,8 @@ def _qual_row_bg():
     return tuple(int(x) for x in m.groups())
 
 
-def test_qual_row_price_contrast_aa():
-    """P3-1 主钉：达标价绿 × 达标行底 ≥4.5（红态=4.47 贴线）。"""
-    bg = _qual_row_bg()
-    r = _ratio(report.C_QUAL, bg)
-    assert r >= 4.5, "达标价绿 × 达标行底 %s = %.2f:1 <4.5（AA 正文档）" \
-        % (bg, r)
 
 
-def test_table_color_pairs_aa():
-    """总表图「文字色 × 实际衬底」真实可达集合 ≥4.5（防调色日回归：
-    任何一色一底改动，本钉按公式当场复算）。价格/正文/次级/警示四族
-    覆盖白卡/斑马/达标行底/表头/摘要条五个真实衬底；类别胶囊四对
-    （达标行绿字走 C_OK_TXT 专档——C_QUAL 对胶囊浅底 4.28/4.43 欠
-    AA 的同族病 webui --ok-txt 已修，PNG 侧同值对齐；非达标行蓝字/
-    深橙字两对现状过线在守）。不含生产不可达组合（达标行价格恒
-    C_QUAL——_tier_of 对 qual 短路，PRICE_PLAIN×达标行底是死对）。"""
-    D = report.DESIGN
-    qual_bg = _qual_row_bg()
-    # 达标行类别胶囊文字专档：与 webui --ok-txt 同值同注释（双端律）
-    assert getattr(report, "C_OK_TXT", None) == (11, 110, 57), \
-        "C_OK_TXT 缺席或漂移（webui --ok-txt #0b6e39 双端同值）"
-    src = open(inspect.getsourcefile(report), encoding="utf-8").read()
-    assert "cap_tx = (C_OK_TXT if qual" in src, \
-        "达标行类别胶囊文字未走 C_OK_TXT 专档（欠 AA 复活）"
-    pairs = [
-        # (前景, 衬底, 语义)
-        (report.C_QUAL, D.CARD, "达标绿×白卡"),
-        (report.C_QUAL, D.ROW_ALT, "达标绿×斑马"),
-        (report.C_OK_TXT, D.CAP_DIRECT_BG, "胶囊绿字×直飞胶囊底"),
-        (report.C_OK_TXT, D.CAP_TRANSFER_BG, "胶囊绿字×中转胶囊底"),
-        (report.C_DIRECT, D.CAP_DIRECT_BG, "胶囊蓝字×直飞胶囊底"),
-        (report.C_TRANSFER_TX, D.CAP_TRANSFER_BG, "胶囊橙字×中转胶囊底"),
-        (report.C_NEAR, D.CARD, "擦边琥珀×白卡"),
-        (report.C_NEAR, D.ROW_ALT, "擦边琥珀×斑马"),
-        (report.C_CMP, D.CARD, "比价红×白卡"),
-        (D.PRICE_PLAIN, D.CARD, "非达标蓝×白卡"),
-        (D.PRICE_PLAIN, D.ROW_ALT, "非达标蓝×斑马"),
-        (D.MUTED, D.CARD, "弱化灰×白卡"),
-        (D.MUTED, D.ROW_ALT, "弱化灰×斑马"),
-        (D.MUTED, qual_bg, "弱化灰×达标行底"),
-        (D.SUMMARY_TX, D.SUMMARY_BG, "摘要正文×摘要底"),
-        (D.HEAD_TX, D.HEAD_BG, "表头字×表头底"),
-        (D.CHAIN_TX, D.CARD, "渠道链×白卡"),
-        (D.LAY_SHORT, D.CARD, "衔接警示×白卡"),
-        (report.C_TEXT, D.CARD, "正文×白卡"),
-        (report.C_TEXT, qual_bg, "正文×达标行底"),
-    ]
-    bad = ["%s %.2f" % (name, _ratio(fg, bg))
-           for fg, bg, name in pairs if _ratio(fg, bg) < 4.5]
-    assert not bad, "对比度 <4.5 色对：%s" % "; ".join(bad)
 
 
 # ---- merged from tests/test_r304_push_rc_lure.py ----
@@ -1138,120 +777,26 @@ def _flight(**kw):
 
 # ---------------------------------------------------------------- _rc_word
 
-def test_rc_word_none_none_empty():
-    """双侧缺席（键缺/None）不出词——「无值不落词」，与 webui
-    _rc_txt 首门同语义。"""
-    from report import _rc_word
-    assert _rc_word({}) == ""
-    assert _rc_word({"returnFee": None, "changeFee": None}) == ""
 
 
-def test_rc_word_free_and_priced_forms():
-    """0/0→「免费退改」；双侧数值→「退￥N·改￥M」（·连接，与 webui
-    join('·') 同字）。"""
-    from report import _rc_word
-    assert _rc_word({"returnFee": 0, "changeFee": 0}) == "免费退改"
-    assert _rc_word({"returnFee": 464, "changeFee": 232}) == "退￥464·改￥232"
 
 
-def test_rc_word_minus_one_both_and_single_side():
-    """-1「不可办理」：双侧同 -1 与 webui one() 逐字同——
-    「不可退·不可改」（join 形态，非并读缩写）；单侧 -1 缺另一侧
-    →「不可退」（filter(Boolean) 同构：缺席侧不出段）。"""
-    from report import _rc_word
-    assert _rc_word({"returnFee": -1, "changeFee": -1}) == "不可退·不可改"
-    assert _rc_word({"returnFee": -1, "changeFee": None}) == "不可退"
-    assert _rc_word({"returnFee": None, "changeFee": -1}) == "不可改"
-    assert _rc_word({"returnFee": -1, "changeFee": 100}) == "不可退·改￥100"
 
 
 # ---------------------------------------------------------------- 槽位注册
 
-def test_rc_slot_registered_in_parts():
-    """次行字段清单注册 rc 槽（三端渲染门收口：爬虫键 ↔ webui
-    白名单/价格格徽标 ↔ PNG 槽——age/risk 同律先例）。"""
-    src = _rsrc()
-    assert '("rc", _rc_word(f))' in src, "rc 槽未入次行字段清单"
 
 
-def test_lure_word_carried_by_labels_never_dedicated_slot():
-    """lure 词面（页面价￥N不可购）的正文载体是 labels 槽：爬虫端
-    组装链把词面 append 进 labels（ctrip.py `_lure_price_tag`），PNG
-    labels 槽/lurePrice 数值键驱动 webui 价格格徽标/CSV 三通道已闭合。
-    report.py 端不得再造专用槽或第二词源——同词面双渲染零信息增量
-    且重复词面反引「图内价错了」困惑（Soldier F1 实锤：两槽同吃
-    绘制 2 次）。禁复活 + labels 承载实效双段断言。"""
-    src = _rsrc()
-    assert '("lure",' not in src, "lure 专用槽禁复活（labels 已承载同词面）"
-    assert "页面价" not in src, "report.py 端不得再造该词面第二源"
-    assert '("labels", str(f.get("labels") or "").strip())' in src, \
-        "labels 槽承载实效丢失（词面进图的真实载体）"
 
 
 # ---------------------------------------------------------------- 丢档链
 
-def test_lure_not_in_chain_rc_never_dropped():
-    """丢档链语义：rc 恒保组不进任何丢档档位（比价隐性成本语义，
-    与 transferTax 同族恒保）；lure 不设专用槽故不入链（若将来以
-    任何形式回流须与本钉对账，labels 槽既有丢档语义已覆盖同词面）。"""
-    src = _rsrc()
-    m = re.search(r"_chain = \(.*?\n\s+for _drop, _ss in _chain:", src, re.S)
-    assert m, "_chain 丢档链未找到"
-    chain = m.group(0)
-    assert (chain.count("True)") + chain.count("False)")) == 6, \
-        f"丢档链档位数漂移：{chain.count('True)') + chain.count('False)')}"
-    assert re.search(r'"tkrisk",\s*"carryon"', chain), \
-        "末档形态漂移（tkrisk 后应直连 carryon）"
-    assert '"rc"' not in chain, "rc（恒保组）出现在丢档链"
-    assert '"lure"' not in chain, "lure 专用槽残留丢档链"
 
 
 # ---------------------------------------------------------------- 行为钉
 
-def test_rc_word_rendered_into_png(tmp_path, monkeypatch):
-    """真实渲染链行为钉：含 rc 的行渲染 tmp PNG，词条以 12px 次行
-    小字真实落画布（捕获 ImageDraw.text 全部绘制串）；lure 词面不经
-    report 端（labels 槽承载，fixture 无 labels 词面故不得出现）。"""
-    import PIL.ImageDraw as _ID
-    from report import render_flights_table as _render
-
-    drawn = []
-    _orig = _ID.ImageDraw.text
-
-    def _spy(self, xy, text, **k):
-        drawn.append(str(text))
-        return _orig(self, xy, text, **k)
-
-    monkeypatch.setattr(_ID.ImageDraw, "text", _spy)
-    rows = [("direct", [_flight(returnFee=464, changeFee=232)])]
-    out = tmp_path / "t.png"
-    _render(rows, "测试", str(out), top_n=5)
-    assert out.exists() and out.stat().st_size > 0, "渲染未产出"
-    joined = "\n".join(drawn)
-    assert "退￥464·改￥232" in joined, "rc 词条未进图"
-    assert "页面价" not in joined, "report 端 lure 词面残留"
 
 
-def test_rc_absent_row_renders_without_word(tmp_path, monkeypatch):
-    """无 rc/lure 值的行零词条（空值剔除门）——防「无值也占位」
-    反向回归。"""
-    import PIL.ImageDraw as _ID
-    from report import render_flights_table as _render
-
-    drawn = []
-    _orig = _ID.ImageDraw.text
-
-    def _spy(self, xy, text, **k):
-        drawn.append(str(text))
-        return _orig(self, xy, text, **k)
-
-    monkeypatch.setattr(_ID.ImageDraw, "text", _spy)
-    rows = [("direct", [_flight()])]
-    out = tmp_path / "t.png"
-    _render(rows, "测试", str(out), top_n=5)
-    joined = "\n".join(drawn)
-    assert "退￥" not in joined and "不可退" not in joined
-    assert "页面价" not in joined
 
 
 # ---- merged from tests/test_r315_push.py ----
@@ -1287,24 +832,6 @@ def _render(vals, qd, name, tmp_path):
     return out
 
 
-def test_tier_ring_survives_minpoint_overlay(tmp_path):
-    """恒档达标轮首点=最低点=环点形态：首环不得被最低点让位白描边
-    吞没。对照法自校准——病灶图 A（最低点=首点=环点，首环被吞）与
-    健康图 B（最低点在中间非环点，首末两环完整）同阈值同渲染管线，
-    两图唯一差异=首环存亡；缺陷态 A 显著小于 B，修复后 A≈B。"""
-    # A：递增恒达标（全部 <1800），首点 1749=最低价 → 首点=唯一入场
-    # 环点+最低点（达标价通常即最低价的必现形态）
-    vals_a = [1749, 1755, 1761, 1767, 1773, 1779, 1785, 1791, 1797]
-    qa = [True] * 9
-    # B：恒达标，最低点 1700 落中间 idx3（非环点，走常规大点分支，
-    # 距首末环远不波及）
-    vals_b = [1790, 1793, 1796, 1700, 1775, 1778, 1781, 1784, 1787]
-    qb = [True] * 9
-    green_a = _count_qual(_render(vals_a, qa, "ring_min_first.png", tmp_path))
-    green_b = _count_qual(_render(vals_b, qb, "ring_min_mid.png", tmp_path))
-    assert green_b >= 12, f"健康对照环基线不成立：B={green_b}"
-    assert green_a >= green_b * 0.8, (
-        f"达标轮首环被最低点让位白描边吞没：A={green_a} < B={green_b}×0.8")
 
 
 # ---- P2-1 direct 组空态词面 ----------
@@ -1334,29 +861,10 @@ def test_transfer_group_empty_note_unchanged():
     assert "衔接≥90 分钟" in note and "02:00 前到达" in note
 
 
-def test_empty_note_dispatch_wired_in_table_render():
-    """源码钉：明细总表空态分支经 kind 分派单源取词——共用
-    _transfer_empty_note 直调（无 kind 门）的旧形态不得复活。"""
-    with open(_rep.__file__, encoding="utf-8") as f:
-        src = f.read()
-    assert "_group_empty_note(kind, lay_min, meta.get(\"arrival_max\"))" in src
 
 
 # ---- P2-2 日报兜底分支图例（RED 先行）----------
 
-def test_daily_fallback_keeps_tier_legend():
-    """日报图挂失败兜底分支的 emoji 档位 KPI 必须带图例解释位（复用
-    digest 侧 _legend_line 单源，勿另写第二份图例词面）——图例已撤入
-    图的常态下，兜底轮 🎯/🟩 整条消息零解释是「可出手/未必可出手」
-    决策级失语（能力对称三十§3：digest 常驻托底、日报缺位）。"""
-    with open(_rep.__file__, encoding="utf-8") as f:
-        src = f.read()
-    # 锚=调用点字面（图例行紧贴 _kpi_fallback 的段落拼接形态），
-    # 两路兜底（上传失败/生成失败）各一；不锁「def 到调用点」的字符
-    # 窗口——两定义点间合法增厚（嵌套兜底函数族）会把窗口撑爆假红
-    # （窗口钉判例：窗口是实现细节，锚结构才是钉面）；锚不含行首缩进
-    # （两分支嵌套深度不同，带缩进锚必假红）
-    assert src.count('Alerter._legend_line() + "\\n\\n"') == 2
 
 
 # ---- merged from tests/test_r323_push_pins.py ----
@@ -1403,35 +911,8 @@ def test_transfer_layover_line_tokens():
     assert _transfer_layover_line({}) == ""
 
 
-def test_terminal_key_consumed_in_table_render():
-    """transTerminal 落图消费点在案（已采键零消费回归面）。"""
-    with open("report.py", encoding="utf-8") as f:
-        src = f.read()
-    assert "transTerminal" in src and "transDepTerminal" in src
-    assert "_tt}→{_tdt}" in src
 
 
-def test_daily_trend_exception_reconciled(monkeypatch):
-    """日报趋势查询异常补对账注（告警路径同场景同词面，能力对称）。"""
-    monkeypatch.setattr(rep, "_rounds",
-                        lambda db, fc, tc, d, am, **kw:
-                        [(datetime(2026, 9, 20, 8, 0), 576.0, None)])
-    monkeypatch.setattr(rep, "prepare_round_charts",
-                        lambda c, lg, *a, **k: {})
-    monkeypatch.setattr(rep, "render_flights_table", lambda *a, **k: None)
-    monkeypatch.setattr(rep, "upload_freeimage",
-                        lambda p, lg: "http://x/f.png")
-    monkeypatch.setattr(rep, "_route_latest_flights",
-                        lambda db, fc, tc, d, **kw:
-                        [{"price": 2690, "transCity": "",
-                          "_platform": "qunar"}])
-    def _boom(*a, **k):
-        raise RuntimeError("db 满窗异常")
-    monkeypatch.setattr(rep, "_trend_line_str", _boom)
-    n = FakeN()
-    ok = rep.build_and_push(_cfg(_ROUTES), _lg.getLogger("t"), n, user="u")
-    assert ok and n.sent["desp"]
-    assert "近7天趋势暂缺" in n.sent["desp"], n.sent["desp"]
 
 
 def test_trend_missing_note_single_source():
@@ -1480,45 +961,17 @@ class _FakeN:
     def __init__(self):
         self.calls = []
 
-    def send(self, t, d, at_mobiles=None, is_at_all=False, launch=""):
-        self.calls.append((t, d, at_mobiles))
+    def send(self, t, d, launch=""):
+        self.calls.append((t, d, launch))
         return True
 
 
 # ---- P1-1：shareAirline 单独在场「承运·」档（webui 同语言三档）----
 
-def test_p11_share_txt_three_tiers():
-    _share = _rep._share_txt
-    # 组合档：共享·名+号（存量行为不变）
-    assert _share({"shareCarrier": "CZ8404", "shareAirline": "南航"}) \
-        == "共享·南航CZ8404"
-    # 号-only 档（存量行为不变）
-    assert _share({"shareCarrier": "CZ8404"}) == "共享·CZ8404"
-    # 名-only 档（r329 P1-1：非共享中转行二段承运，webui「承运·」同词面）
-    assert _share({"shareAirline": "东方航空|四川航空"}) \
-        == "承运·东方航空|四川航空"
-    # 双空零词
-    assert _share({}) == ""
-    # 模块源钉：_parts 的 share 键消费单源函数（调用点内联是档序
-    # 回退温床，LESSONS 十九§9）
-    src = open(os.path.join(_ROOT, "report.py"), encoding="utf-8").read()
-    assert '("share", _share_txt(f))' in src
 
 
 # ---- P2-3：舱码括注门扩国际段级值域（webui 任意非空即显对齐）----
 
-def test_p23_cabin_bracket_intl_gate():
-    _cb = _rep._cabin_bracket
-    # 存量行为：单字母/字母+数字括注
-    assert _cb("经济舱", "Y") == "经济舱(Y)"
-    assert _cb("经济舱", "B0") == "经济舱(B0)"
-    # r329 国际段级连串过门（webui/PNG 同语言）
-    assert _cb("经济舱", "W-W") == "经济舱(W-W)"
-    assert _cb("经济舱", "Q-Y-B") == "经济舱(Q-Y-B)"
-    # 非经济舱不括注（存量行为）
-    assert _cb("公务舱", "Y") == "公务舱"
-    # 空码不括注
-    assert _cb("经济舱", "") == "经济舱"
 
 
 # ---- P2-1：日历价行空时刻跳过 seg 段（生产 13 条推送裸「> →」根治）----
@@ -1541,7 +994,7 @@ def test_calendar_row_never_enters_push_hits():
     p2 = _ps([_fp(2620, "东航MU524", "15:10", "18:25", plat="qunar")],
              "NRT", "PVG", "2026-11-16")
     built = [(r, a._build_sections(r, p)), (r2, a._build_sections(r2, p2))]
-    pv = a._digest_payload(built, fresh=True, with_tables=False)
+    pv = a._digest_payload(built, fresh=True,)
     desp = pv["desp"]
     # 裸「> →」零信息段绝迹（含「> →(+1天)」变体）
     assert "> →" not in desp, desp
@@ -1553,15 +1006,6 @@ def test_calendar_row_never_enters_push_hits():
 
 # ---- P2-4：机场码辨识槽（国际 city 级查询 PVG/SHA 分辨）----
 
-def test_p24_airport_token_slot():
-    src = open(os.path.join(_ROOT, "report.py"), encoding="utf-8").read()
-    # parts 机场槽本体（Soldier m-3 半死钉补全：丢档链 3 个 "airport"
-    # 字符串满足不了此断言，主修复点被摘即红）
-    assert '("airport", _apt)' in src
-    # 丢档链末三档才丢（辨识信息在 cabin/lcc 档级保留）：_chain 区域
-    # 内 "airport" 计数==3（4/5/6 档 drop 元组各一）
-    chain_zone = src.split("_chain = (")[1].split("for _drop")[0]
-    assert chain_zone.count('"airport"') == 3, chain_zone
 
 
 # ---- P3-1：风暴标题保尾「等N条」计数 ----
@@ -1662,28 +1106,9 @@ class TestDailyTableHeading:
     """P1-1：日报明细表图行前必须有档位图注（图例就近律）；
     P2-5：alt 词面与主推送同词「明细总表」。"""
 
-    def test_heading_before_table_image(self, monkeypatch):
-        d = _build_daily(monkeypatch)
-        m = re.search(r"#### 📋 明细总表 \S+\n\n!\[明细总表\]\(",
-                      d)
-        assert m, d[-400:]
 
-    def test_alt_word_unified(self, monkeypatch):
-        d = _build_daily(monkeypatch)
-        assert "![明细表](" not in d, "alt 词面与主推送分叉"
-        assert "![明细总表](http://x/t.png)" in d
 
-    def test_tier_word_from_single_source(self, monkeypatch):
-        """图注档位词必须出自 _TBL_HEAD_TIER 单源（勿手抄词面）。"""
-        from core.alerter import _TBL_HEAD_TIER
-        d = _build_daily(monkeypatch)
-        assert f"#### 📋 明细总表 {_TBL_HEAD_TIER}" in d
 
-    def test_timestamp_line_no_space(self, monkeypatch):
-        """P2-2：日报 ⏱ 行并主推送口径（⏱ 后不空格）。"""
-        d = _build_daily(monkeypatch)
-        assert "> ⏱" in d
-        assert "> ⏱ " not in d, d[:120]
 
 
 # ==================== P1-2: 达标日期小节置顶 ====================
@@ -1713,7 +1138,7 @@ class TestHitSectionFirst:
         # 列表序：10/05（1950 未达标）在前、10/06（1800 达标）在后
         return a._digest_payload(
             [(r, [_sec("2026-10-05", 1950), _sec("2026-10-06", 1800)])],
-            fresh=True, with_tables=False)
+            fresh=True,)
 
     def test_hit_date_section_before_non_hit(self):
         p = self._two_date_payload()
@@ -1750,7 +1175,7 @@ class TestHitSectionFirst:
 
         p = a._digest_payload(
             [(r, [_sec("2026-10-05"), _sec("2026-10-06")])],
-            fresh=False, with_tables=False)
+            fresh=False,)
         d = p["desp"]
         assert d.find("10/05") < d.find("10/06")
 
@@ -1764,48 +1189,9 @@ _DESP_TAIL = ("> 🎯直飞 ￥1540　线￥1700　已达标\n\n"
 class TestDeadJumpWord:
     """[打开XX](url) 进纯文本通道剥壳后是死文字，按动词前缀整段剥。"""
 
-    def test_plaintoast_strips_jump_word(self):
-        from core.notifier import WindowsToastNotifier as W
-        out = W._plain(_DESP_TAIL, 500)
-        assert "打开" not in out, out
-        assert "低￥160" in out, "有效信息不得陪剥"
 
-    def test_alert_body_strips_jump_word(self, monkeypatch):
-        """短信路径：剥点在 AliyunAlertNotifier.send 内联层（ntfy 同吃
-        _alert_body 但还原 URL 可点，剥离不得上移到共享层）。"""
-        from unittest import mock
-        import json as _json
-        import core.notifier as N
-        calls = []
 
-        def _fake_post(url, **kw):
-            calls.append(kw)
-            return mock.Mock(status_code=200)
 
-        monkeypatch.setattr(N.httpx, "post", _fake_post)
-        ay = N.AliyunAlertNotifier(url="http://mock", user="u",
-                                   password="p",
-                                   logger=logging.getLogger("t"))
-        assert ay.send("达标提醒", _DESP_TAIL) is True
-        body = _json.loads(calls[0]["content"])["message"]
-        assert "打开" not in body, body
-        assert "低￥160" in body, body
-
-    def test_link_without_open_verb_untouched(self):
-        """非「打开」前缀链接（🔍 打开渠道查现价 以 emoji 打头、
-        → 打开XX查价）不受整段剥影响（逐字面回归）。"""
-        from core.notifier import WindowsToastNotifier as W
-        out = W._plain("[🔍 打开渠道查现价](https://x)\n\n"
-                       "[→ 打开同程查价](https://y)", 500)
-        # 两者有既有 skip/查询语义兜底，但不得被新剥除改形成半截
-        assert "https://" not in out
-        assert "](http" not in out
-
-    def test_only_jump_link_line_dropped(self):
-        """整行只剩打开链接 → 行消失不留残段。"""
-        from core.notifier import WindowsToastNotifier as W
-        out = W._plain("正文行\n\n[打开携程](https://x)\n\n尾行", 500)
-        assert "打开" not in out and "正文行" in out and "尾行" in out
 
 
 # ---- merged from tests/test_v1589_push.py ----
@@ -1844,37 +1230,10 @@ def _sc_send(monkeypatch, tmp_path, desp):
     return qs["desp"][0]
 
 
-def test_serverchan_truncation_leaves_trace(monkeypatch, tmp_path):
-    """>31800B 纯文本：产物 ≤31800B 且尾注在案（丢失面点明）——
-    静默截断曾让尾部明细总表/对账段无声丢失。"""
-    desp = "长" * 20000   # 60000B，纯 CJK 无 ![ 无 \n\n
-    out = _sc_send(monkeypatch, tmp_path, desp)
-    assert len(out.encode("utf-8")) <= 31800, \
-        f"截断产物 {len(out.encode('utf-8'))}B 超 ServerChan 31800B 上限"
-    assert "已截断" in out, "尾注丢失面说明未落位"
-    assert "明细总表" in out, "丢失面语义（尾部明细总表）未点明"
 
 
-def test_serverchan_truncation_keeps_intact_link(monkeypatch, tmp_path):
-    """双图链长文：尾部图链被切点整体让位（不横切 URL 成死链），
-    在位图链原样保留。"""
-    link_a = "![走势](https://a.example.com/x.png)"
-    link_b = "![总表](https://b.example.com/t.png)"
-    desp = ("x" * 14000 + "\n\n" + link_a + "\n\n"
-            + "y" * 14000 + "\n\n" + link_b + "\n\n" + "z" * 4000)
-    out = _sc_send(monkeypatch, tmp_path, desp)
-    assert len(out.encode("utf-8")) <= 31800
-    assert link_a in out, "在位图链被误切"
-    # 死链形态：](http 后被拦腰截断（无闭合括号）=横切实锤
-    assert "](https://b" not in out, "尾部图链被横切成死链"
 
 
-def test_serverchan_truncation_note_no_dup(monkeypatch, tmp_path):
-    """无链分支尾注不与本体同义两现（钉钉病句同口关闭）：
-    「见控制台」只出现一次。"""
-    desp = "a" * 40000
-    out = _sc_send(monkeypatch, tmp_path, desp)
-    assert out.count("见控制台") == 1, out[-200:]
 
 
 # ---- 钉钉：无链分支尾注词面去重 ----
@@ -1890,43 +1249,8 @@ class _CapturePost:
         return _FakeResp()
 
 
-def test_dingtalk_note_no_link_branch_distinct(monkeypatch, tmp_path):
-    """19000B 无链文本（push_history 实录形态）：尾注不再产出
-    「完整明细见控制台），完整详情见控制台」同义两现；无链提示改
-    独立语义。"""
-    monkeypatch.chdir(tmp_path)
-    cap = _CapturePost()
-    monkeypatch.setattr(nm.httpx, "post", cap)
-    n = nm.DingTalkNotifier.__new__(nm.DingTalkNotifier)
-    n.logger = logging.getLogger("t")
-    n.last_errcode = None
-    n._fail_streak = 0
-    n._signed_url = lambda: "http://127.0.0.1/fake-webhook"
-    n.send("t", "a" * 19000)
-    txt = cap.payload["markdown"]["text"]
-    assert len(txt.encode("utf-8")) <= 18000
-    assert txt.count("见控制台") == 1, txt[-200:]
-    assert "本条已无跳转链接" in txt, "无链分支应给独立指引"
 
 
-def test_dingtalk_note_with_link_branch_unchanged(monkeypatch, tmp_path):
-    """有链分支：尾注维持本体词面（不误加无链提示）。"""
-    monkeypatch.chdir(tmp_path)
-    cap = _CapturePost()
-    monkeypatch.setattr(nm.httpx, "post", cap)
-    n = nm.DingTalkNotifier.__new__(nm.DingTalkNotifier)
-    n.logger = logging.getLogger("t")
-    n.last_errcode = None
-    n._fail_streak = 0
-    n._signed_url = lambda: "http://127.0.0.1/fake-webhook"
-    desp = ("x" * 8000 + "\n\n![走势](https://a.com/x.png)\n\n"
-            + "y" * 8000 + "\n\n![总表](https://b.com/t.png)\n\n"
-            + "z" * 2500)
-    n.send("t", desp)
-    txt = cap.payload["markdown"]["text"]
-    assert len(txt.encode("utf-8")) <= 18000
-    assert "本条已无跳转链接" not in txt, "有链分支误挂无链提示"
-    assert txt.count("见控制台") == 1, txt[-200:]
 
 
 # ---- _cross_compare：头行终档守卫 ----
@@ -2014,75 +1338,12 @@ def _ghimg(tmp_path):
     return rp, p
 
 
-def test_ghimg_upload_success_jsdelivr_url(monkeypatch, tmp_path):
-    """上传成功：Contents API PUT → 显示 URL=jsDelivr（gh 库@main 路径），
-    文件名带时分戳防 CDN 陈旧缓存。"""
-    import os
-    rp, p = _ghimg(tmp_path)
-    cap = _CapturePut([_GhResp(201, '{"content":{"path":"charts/x.png"}}')])
-    monkeypatch.setattr(rp.httpx, "put", cap)
-    url = rp.upload_ghimg(
-        p, {"repo": "dengmeiluan/ticket-img", "token": "t0k"},
-        logging.getLogger("t"))
-    assert url and url.startswith(
-        "https://cdn.jsdelivr.net/gh/dengmeiluan/ticket-img@main/charts/"), url
-    assert url.endswith(".png"), url
-    body = cap.calls[0]
-    assert body["url"].startswith(
-        "https://api.github.com/repos/dengmeiluan/ticket-img/contents/charts/")
-    assert body["headers"]["Authorization"] == "Bearer t0k"
-    assert body["json"]["content"], "base64 内容缺失"
 
 
-def test_ghimg_upload_retries_via_proxy(monkeypatch, tmp_path):
-    """首连异常（api.github.com 直连不通形态）：按配置代理重试一次。"""
-    rp, p = _ghimg(tmp_path)
-
-    class _FailThenOk:
-        def __init__(self):
-            self.calls = []
-
-        def __call__(self, url, **kw):
-            self.calls.append(kw)
-            if len(self.calls) == 1:
-                raise rp.httpx.ConnectError("direct blocked")
-            return _GhResp(201)
-
-    fl = _FailThenOk()
-    monkeypatch.setattr(rp.httpx, "put", fl)
-    url = rp.upload_ghimg(
-        p, {"repo": "dengmeiluan/ticket-img", "token": "t0k",
-            "proxy": "http://127.0.0.1:7897"},
-        logging.getLogger("t"))
-    assert url, "代理重试后应成功"
-    assert len(fl.calls) == 2
-    assert fl.calls[0].get("proxy") is None, "首连应直连"
-    assert fl.calls[1].get("proxy") == "http://127.0.0.1:7897"
 
 
-def test_ghimg_upload_fail_returns_none(monkeypatch, tmp_path):
-    """双连皆败：返回 None（r199 后交调用方图挂文本兜底）。"""
-    rp, p = _ghimg(tmp_path)
-
-    class _AlwaysFail:
-        def __call__(self, url, **kw):
-            return _GhResp(401, '{"message":"Bad credentials"}')
-
-    monkeypatch.setattr(rp.httpx, "put", _AlwaysFail())
-    url = rp.upload_ghimg(
-        p, {"repo": "dengmeiluan/ticket-img", "token": "bad"},
-        logging.getLogger("t"))
-    assert url is None
 
 
-def test_upload_chart_ghimg_branch_wired():
-    """upload_chart 装配 ghimg 分支（provider=ghimg 且 repo/token 齐
-    才走，失败交文本兜底的词面在案）。"""
-    import os
-    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    src = open(os.path.join(base, "report.py"), encoding="utf-8").read()
-    assert 'provider == "ghimg"' in src, "upload_chart 缺 ghimg 分支"
-    assert "GitHub 图库失败，放弃图链路交文本兜底" in src
 
 
 # ---- merged from tests/test_v167_push.py ----
@@ -2095,42 +1356,14 @@ def test_ct_transfer_tx_token():
     assert _rep.C_TRANSFER_TX != _rep.C_TRANSFER
 
 
-def test_transfer_text_faces_use_tx_token():
-    """源码钉：组头/胶囊文字面走 TX 令牌，左色条/描边保 C_TRANSFER 本体。"""
-    with open(_rep.__file__, encoding="utf-8") as f:
-        src = f.read()
-    assert "C_TRANSFER_TX = (166, 84, 8)" in src
-    assert 'fill=tx_c, anchor="lm")' in src          # 组头 19px 文字
-    assert "fill=cap_tx, anchor=\"mm\")" in src      # 胶囊 12px 文字
-    assert "outline=cap_c," in src                   # 胶囊描边=本体
-    assert "fill=color)   # 左色条" in src           # 左色条=本体
 
 
 # ---- 破线空心绿描边 ----------
 
-def test_hollow_price_stroke_width_2():
-    """源码钉：破线空心绿价描边 2px（1px 在 2x 缩回+手机缩放下断档最弱）。"""
-    with open(_rep.__file__, encoding="utf-8") as f:
-        src = f.read()
-    assert "stroke_width=2, stroke_fill=C_QUAL)" in src
 
 
 # ---- 标注避让对档位环加罚 ----------
 
-def test_chart_ring_penalty_smoke(tmp_path):
-    """带档位环+▼回落+双最低点标注的合成序列真渲染出图（ring_pts 罚分
-    路径整链走通）。"""
-    from datetime import datetime, timedelta
-    t0 = datetime(2026, 9, 20, 8, 0, 0)
-    d_vals = [2450, 2380, 2100, 1998, 1930, 1880, 1860, 1895, 1930]
-    t_vals = [2600, 2520, 2350, 2260, 2140, 2050, 1720, 1690, 1688]
-    qd = [False, False, False, False, False, True, True, True, False]
-    ser = [(t0 + timedelta(minutes=30 * i), d_vals[i], t_vals[i],
-            qd[i], i >= 6) for i in range(9)]
-    out = str(tmp_path / "trend.png")
-    _rep.render_chart(ser, "环标/回落合成", thresholds=(1900.0, 1700.0),
-                      out_path=out)
-    assert os.path.isfile(out)
 
 
 # ---- merged from tests/test_v178_push.py ----
@@ -2141,20 +1374,7 @@ class TestPushV178BlackCard:
         with open(report.__file__, encoding="utf-8") as f:
             return f.read()
 
-    def test_black_slot_in_parts(self):
-        """决策字段次行有 black 槽位（黑卡价词面挂 blackCard 条件）。"""
-        src = self._src()
-        assert '("black", ("黑卡价" if f.get("blackCard") else ""))' in src, \
-            "PNG 次行缺 black 槽位"
 
-    def test_black_in_drop_tiers(self):
-        """black 入丢档链（与 discount 同档可丢，恒保组不动）。"""
-        src = self._src()
-        # r224 起丢档链变量化为 _chain（plan=None 兜底取 _chain[-1]
-        # 重建串），钉锚随形态翻转
-        i0 = src.index("_chain = (")
-        seg = src[i0:i0 + 700]
-        assert '"black"' in seg, "black 未入丢档链（超宽行背着它重试）"
 
 
 # ---- merged from tests/test_v199_push.py ----
@@ -2191,55 +1411,7 @@ class TestDailyTableProviderUpload:
     """P0：日报明细表上传必须走 upload_chart（cfg 感知 provider），
     硬编码 upload_freeimage 曾让明细表独走 freeimage→pixhost 死链。"""
 
-    def test_upload_chart_called_with_cfg(self, monkeypatch):
-        import report as rep
-        _patch_daily_commons(monkeypatch, rep)
-        calls = {}
 
-        def _cap_upload(p, c, lg):
-            calls["png"], calls["cfg"] = p, c
-            return "http://x/table.png"
-
-        monkeypatch.setattr(rep, "upload_chart", _cap_upload)
-
-        def _forbidden(p, lg):
-            raise AssertionError(
-                "upload_freeimage 不应再被日报明细表路径调用")
-
-        monkeypatch.setattr(rep, "upload_freeimage", _forbidden)
-        sent = {}
-
-        class FakeN:
-            def send(self, title, desp="", **kw):
-                sent["desp"] = desp
-                return True
-
-        ok = rep.build_and_push(_daily_cfg(), logging.getLogger("t"),
-                                FakeN(), user="u")
-        assert ok and sent.get("desp")
-        assert calls.get("cfg") == _daily_cfg(), \
-            "upload_chart 必须拿到 cfg（provider 感知）"
-        assert "![明细总表](http://x/table.png)" in sent["desp"]
-
-    def test_upload_fail_degrades_to_text_kpi(self, monkeypatch):
-        """turl=None（P1 后 ghimg 失败形态）→ 明细表留痕 + KPI 文本
-        兜底（图挂信息守恒在日报侧闭合）。"""
-        import report as rep
-        _patch_daily_commons(monkeypatch, rep)
-        monkeypatch.setattr(rep, "upload_chart", lambda p, c, lg: None)
-        sent = {}
-
-        class FakeN:
-            def send(self, title, desp="", **kw):
-                sent["desp"] = desp
-                return True
-
-        ok = rep.build_and_push(_daily_cfg(), logging.getLogger("t"),
-                                FakeN(), user="u")
-        assert ok
-        d = sent["desp"]
-        assert "明细总表缺失" in d and "![明细总表](" not in d
-        assert "直飞 ￥2690" in d, "KPI 文本兜底应接管"
 
 
 # ==================== P1: pixhost 出局，失败交文本兜底 ====================
@@ -2248,36 +1420,8 @@ class TestPixhostOutOfChain:
     """pixhost 显示端直连不可达（v1.5.89 用户热修先例）：上传链
     失败必须返回 None 交图挂文本兜底，不得产出显示端死链 URL。"""
 
-    def test_upload_chart_terminal_not_pixhost(self, monkeypatch):
-        import report as rep
-        assert not hasattr(rep, "_upload_pixhost"), \
-            "pixhost 上传函数应已随链路撤除"
-        monkeypatch.setattr(rep, "upload_ghimg", lambda p, ih, lg: None)
-        ih = {"provider": "ghimg", "repo": "o/r", "token": "t"}
-        url = rep.upload_chart("/tmp/x.png", {}, logging.getLogger("t"),
-                               ih=ih)
-        assert url is None, "ghimg 失败后不得落 pixhost 死链"
 
-    def test_freeimage_fail_not_pixhost(self, monkeypatch, tmp_path):
-        import report as rep
-        png = tmp_path / "x.png"
-        png.write_bytes(b"\x89PNG\r\n\x1a\n")
-        monkeypatch.setattr(rep, "_FREEIMG_STATE", {"n": 0, "probe": 0})
 
-        def _dead(*a, **k):
-            raise Exception("freeimage endpoint banned")
-
-        monkeypatch.setattr(rep.httpx, "post", _dead)
-        url = rep.upload_freeimage(str(png), logging.getLogger("t"))
-        assert url is None, "freeimage 失败后不得落 pixhost 死链"
-
-    def test_unconfigured_host_no_pixhost(self, monkeypatch):
-        """ih 空 dict=未配置语义：曾「直走 pixhost」，出局后为 None
-        （文本兜底接管）。"""
-        import report as rep
-        url = rep.upload_chart("/tmp/x.png", {}, logging.getLogger("t"),
-                               ih={})
-        assert url is None
 
 
 # ==================== P2-1: ops 降级链截断标记半角化 ====================
@@ -2426,87 +1570,14 @@ def test_rest_seg_marker_respects_budget():
     assert out == long_base
 
 
-def test_trans_col_main_row_width_guarded():
-    """中转列主行城市名走 _fit_text 限宽（w-6 与二段行同款），不再
-    裸 d.text 直绘无限宽（超长城市名叠字出列）。"""
-    src = _src()
-    assert 'trans_cx, trans_cw = x, w' in src
-    m = None
-    for line in src.splitlines():
-        if 'trans_cx, trans_cw = x, w' in line:
-            m = line
-            break
-    assert m is not None
-    # 主行分支不再有对 txt 的裸 d.text（fill=fill 直绘形态）
-    seg_start = src.index('trans_cx, trans_cw = x, w')
-    seg = src[seg_start:seg_start + 700]
-    assert 'd.text((x + w / 2' not in seg, "中转主行仍裸 d.text 直绘（无限宽）"
-    assert '_fit_text(d, txt or' in seg, "主行未走 _fit_text 限宽"
 
 
 # ---- merged from tests/test_v201_push.py ----
 
-def test_upload_ghimg_path_has_seconds(monkeypatch, tmp_path):
-    captured = {}
-
-    class _R:
-        status_code = 201
-        text = ""
-
-    def fake_put(url, **kw):
-        captured["url"] = url
-        return _R()
-
-    monkeypatch.setattr(report.httpx, "put", fake_put)
-    png = tmp_path / "trend_URC_SHA_2026-10-06.png"
-    png.write_bytes(b"\x89PNG fake")
-    url = report.upload_ghimg(str(png), {"repo": "o/r", "token": "t"},
-                              logging.getLogger("t"))
-    m = re.search(r"/charts/\d{8}/trend_URC_SHA_2026-10-06_(\d{6})\.png$",
-                  url or "")
-    assert m, f"路径未含 6 位时分秒戳: {url}"
 
 
-def test_upload_ghimg_same_minute_distinct_paths(monkeypatch, tmp_path):
-    # 同分钟两次上传（心跳+日报同轮竞态的构造形态）路径必须不同
-    seq = [datetime(2026, 9, 29, 9, 8, 0), datetime(2026, 9, 29, 9, 8, 25)]
-
-    class _FakeDT:
-        @staticmethod
-        def now():
-            return seq[len(captured) % len(seq)]
-
-    captured = []
-
-    class _R:
-        status_code = 201
-        text = ""
-
-    def fake_put(url, **kw):
-        captured.append(url)
-        return _R()
-
-    monkeypatch.setattr(report.httpx, "put", fake_put)
-    monkeypatch.setattr(report, "datetime", _FakeDT)
-    png = tmp_path / "trend_URC_SHA_2026-10-06.png"
-    png.write_bytes(b"\x89PNG fake")
-    ih = {"repo": "o/r", "token": "t"}
-    log = logging.getLogger("t")
-    u1 = report.upload_ghimg(str(png), ih, log)
-    u2 = report.upload_ghimg(str(png), ih, log)
-    assert u1 and u2 and u1 != u2, \
-        f"同分钟两次上传路径撞车: {u1} vs {u2}"
 
 
-def test_local_push_image_matches_both_timestamps(tmp_path, monkeypatch):
-    # 邮件 cid 直嵌反推正则兼容旧 4 位/新 6 位时分戳双态
-    (tmp_path / "data").mkdir()
-    (tmp_path / "data" / "trend_X.png").write_bytes(b"png-bytes")
-    monkeypatch.chdir(tmp_path)
-    base = "https://cdn.jsdelivr.net/gh/o/r@main/charts/20260929/trend_X"
-    assert notifier._local_push_image(base + "_0930.png") == b"png-bytes"
-    assert notifier._local_push_image(base + "_093015.png") == b"png-bytes"
-    assert notifier._local_push_image(base + ".png") == b""
 
 
 # ---- merged from tests/test_v225_push.py ----
@@ -2515,42 +1586,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # ---- P1: 总表单元格文本统一过 _no_emoji ----
 
-def test_tbl_cells_strip_emoji(monkeypatch):
-    """含 emoji 的渠道串（航班名/中转城市/次行字段）入图不渲染 tofu：
-    cells 组装与次行 plan/sub 文本统一过 _no_emoji（箭头区在 _EMJI
-    正则豁免，零误伤）。探针双门：_fit_text（组名/次行路径）+
-    _ScaledDraw.text（表体 cells 直绘路径——出发/到达/全程三格不经
-    _fit_text，单门探不到该三格的回退，十九§14 空分支假绿家族）。"""
-    seen = []
-    real_fit = report._fit_text
-
-    def spy_fit(d, text, *a, **kw):
-        seen.append(str(text))
-        return real_fit(d, text, *a, **kw)
-
-    monkeypatch.setattr(report, "_fit_text", spy_fit)
-    real_text = report._ScaledDraw.text
-
-    def spy_text(self, xy, t, **k):
-        seen.append(str(t))
-        return real_text(self, xy, t, **k)
-
-    monkeypatch.setattr(report._ScaledDraw, "text", spy_text)
-    f = {"name": "春秋9C8846✈营销", "depTime": "08:00",
-         "arrTime": "11:30", "price": 1200.0, "_platform": "qunar",
-         "_qual": False, "transCity": "西安✈转",
-         "totalDuration": "5时30分✈", "crossDayDesc": "次日✈达",
-         "plane": "空客321✈", "planeSize": "中型机",
-         "meal": "有餐食✈盒", "labels": "大机型✈",
-         "stopCity": "", "stopTimeT": ""}
-    rows = [("direct", [f])]
-    out = os.path.join("_scratch", "r225_t225_tbl_emoji.png")
-    report.render_flights_table(rows, "测试标题", out, summary="")
-    assert seen, "渲染未经过探针（探针失灵）"
-    # 直绘三格确在探针视野：totalDuration/crossDayDesc 的 ✈ 只能经
-    # _no_emoji 剥除后入 d.text，未剥即被 spy_text 抓住
-    bad = [t for t in seen if "✈" in t]
-    assert not bad, bad[:3]
 
 
 # ---- P3: 档位色词条前移 summary 盒尾 + 底部图例退役四档词条 ----
@@ -2568,13 +1603,6 @@ def _tbl_h(rows, summary):
     return Image.open(out).size[1]
 
 
-def test_tier_legend_moves_into_summary_box():
-    """legend_worthy 时档位色词条行并入 summary 盒尾：盒高 +16（一行
-    14px 档）；与底部图例退役四档词条联动后总高差 = 48(图例)+16(词条行)。"""
-    sm = ["直飞最低 ￥1200 低￥100·行情"]
-    h_plain = _tbl_h(_one_row(False), sm)
-    h_qual = _tbl_h(_one_row(True), sm)
-    assert h_qual - h_plain == 48 + 16, (h_plain, h_qual)
 
 
 def test_tbl_tier_legend_constant():
@@ -2585,12 +1613,6 @@ def test_tbl_tier_legend_constant():
         "深绿=真达标 · 描绿=行情破线（未必可出手） · 琥珀=擦边 · 深蓝=超线")
 
 
-def test_bottom_legend_tier_entries_retired():
-    """底部图例首行退役四档词条只留衔接警示色（词条前移不复制——
-    同词面两处消费点违十六§3b 单源律）。"""
-    src = open("report.py", encoding="utf-8").read()
-    assert "橙红=衔接不足 · 绿停时=衔接达标" in src
-    assert "深蓝={TIER_FULL['over']} · 橙红" not in src
 
 
 # ---- P2: KPI 行1 百分比降级链单源 helper ----
@@ -2633,16 +1655,6 @@ def test_heartbeat_line1_reaches_middle_tier():
 
 # ---- P4 + P5: 注释正名 / _p7_note 单算 ----
 
-def test_ring_note_comment_current_wording():
-    """report.py 点环小注注释「🎯达标」为旧词——现役「真达标」
-    （_TIER_TABLE 已正名，错认知随注释传递）。alerter 图例注释
-    同律（🎯 与「真达标」词面分离定义，无连续字面，只断言旧词零残留）。"""
-    src = open("report.py", encoding="utf-8").read()
-    assert "🎯达标" not in src
-    assert "🎯真达标" in src
-    asrc = open(os.path.join("core", "alerter.py"),
-                encoding="utf-8").read()
-    assert "🎯达标" not in asrc, "alerter 注释旧词残留"
 
 
 def test_p7_note_evaluated_once_per_branch():

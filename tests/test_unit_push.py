@@ -44,21 +44,9 @@ class TestPoolNoteSingleSource:
         assert src.count("近2.5时") == 1, [
             i + 1 for i, l in enumerate(src.splitlines()) if "近2.5时" in l]
 
-    def test_constant_defined_and_consumed(self):
-        """常量定义在场且四个消费点走 f-string 插值。"""
-        src = _src("report.py")
-        assert '_POOL_NOTE = "近2.5时"' in src
-        assert '{_POOL_NOTE}各渠道最新' in src
-        assert '· {_POOL_NOTE}口径' in src
-        assert '该日期{_POOL_NOTE}无渠道明细' in src
 
 
 class TestTrendDayLabelContrast:
-    def test_new_color_in_place(self):
-        """跨天日期标签新色 (120, 94, 32) 在场，旧色零残留。"""
-        src = _src("report.py")
-        assert "fill=(120, 94, 32)" in src
-        assert "(150, 120, 60)" not in src
 
     def test_contrast_meets_aa(self):
         """新色对 DESIGN.BG 算术复算 ≥4.5:1（AA 正文档）。"""

@@ -23,9 +23,6 @@
 ---------------------------------------------
 * **不执行、不写配置**：建议只是建议。停手/恢复/解除走运行期干预路由，参数
   改动一律回 `POST /api/config`（Spec §6(c)：写路径只有一个）。
-* **只建议类策略不编动作**：`rotate_advice` 的动作是 `rotate`——它没有执行
-  入口（换身份要人决定，Q6 裁决），所以 `route_of("rotate")` 返回空串，界面
-  据此只显示文案、不出按钮。
 * **文案不抄目录**：`label`/`intent`/`effect` 已在 `core/strategy_contract.py`
   里、由 `/api/strategy` 直出；本模块说的是**此刻该做什么**，与那三句
   「它是什么/防什么/改了会怎样」不重叠（重复一份就会两处互相打脸）。
@@ -37,7 +34,6 @@ from __future__ import annotations
 from typing import Dict, Tuple
 
 # 动作码词表。加一个动作就必须同时给 `ROUTES` 里一条**真实存在**的路由
-# （`rotate` 例外：它只有建议、没有执行入口，见模块文档第三条边界）。
 ACTIONS: Tuple[str, ...] = (
     "none",       # 现在无需动作
     "config",     # 回配置页改参数（唯一写路径 POST /api/config）
@@ -50,7 +46,6 @@ ACTIONS: Tuple[str, ...] = (
     "login",      # 重登入口
     "halt",       # 人工停手（按渠道，N 分钟）
     "resume",     # 恢复：解除停手 / 解除自动冷却
-    "rotate",     # 换身份（只建议，无执行入口）
 )
 
 # 动作码 → 真实路由（`webui.py` 的 `self.path == "…"` 里逐条核过）。
@@ -65,9 +60,8 @@ ROUTES: Dict[str, str] = {
     "halt": "/api/strategy/halt",
     "resume": "/api/strategy/resume",
     "config": "/api/config",
-    # `rotate` / `none` 没有执行入口：前者是人的决定（Q6 裁决），后者是
+    # `none` 没有执行入口：是人的决定，界面拿它时只解释为什么不能动手。
     # 「现在什么都不用做」。空串＝界面不出按钮，只显示文案。
-    "rotate": "",
     "none": "",
 }
 
@@ -97,7 +91,6 @@ ADVICE: Dict[str, Tuple[str, str]] = {
     "stealth_humanize": ("selfcheck", "指纹与动作不一致更可疑：点身份自检看差在哪"),
     "identity_headers": ("selfcheck", "身份三件套对不上会进名单：点出口自检核对"),
     "proxy_route": ("selfcheck", "这家被限流会牵连全站：给它单配出口再自检"),
-    "rotate_advice": ("rotate", "身份用久了风险累积：建议换一次，换前先过验证"),
     "slider_attempt": ("challenge", "滑块能过就过，卡住别硬刚：点开挑战窗口"),
     "slider_guard": ("challenge", "滑块连败已拉黑：人工过验证，明天再试"),
     "captcha_solve": ("challenge", "验证码没认过去：放大倍数调高，或人工开窗"),
@@ -125,7 +118,7 @@ def advise(sid: str, ctx: dict = None) -> dict:
       继续按原策略建议等于假装它还开着；观测与留证照旧，见 Spec §2 推论）；
     * `halt`（人工停手生效中）→ 动作 `resume`，别再说「去停手」；
     * `wait_s > 0`（冷却中）→ 动作 `resume`，文案说清还要等多久；
-    * `level` 到 `human`/`rotate` → 动作 `challenge`（人工过验证）优先于原动作；
+    * `level` 到 `human` → 动作 `challenge`（人工过验证）优先于原动作；
     * `quiet`（静默窗内）→ 动作 `run`：手动立即扫是唯一能穿透的入口。
 
     其余情况原样返回默认：**不同策略不同句**，不许 28 条同一句（`advisable`
@@ -149,7 +142,7 @@ def advise(sid: str, ctx: dict = None) -> dict:
     if wait > 0:
         return {"action": "resume",
                 "text": "还在冷却，剩 %d 分钟：到期自动恢复，别手动硬顶" % wait}
-    if str(c.get("level") or "") in ("human", "rotate"):
+    if str(c.get("level") or "") == "human":
         return {"action": "challenge",
                 "text": "风险已到人档：点开挑战窗口人工过一次，别让程序继续试"}
     if c.get("quiet"):

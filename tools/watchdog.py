@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""r1755 看门狗：采集进程死了/卡住了，把它拉起来。
+"""看门狗：采集进程死了/卡住了，把它拉起来。
 
 为什么需要：进程一退，监控就无声无息停了。本轮我自己用错的探活方式把
 主服务打死，二十多分钟没人发现——"监控程序不监控自己"是它最坏的失败模式。
@@ -8,15 +8,13 @@
 用法（在仓库根目录）：
     python tools/watchdog.py                 # 前台守护（Ctrl+C 退出）
     python tools/watchdog.py --stale 240     # 心跳超过 240 秒视为卡死
-    python tools/watchdog.py --once          # 只检查一次（给计划任务用）
+    python tools/watchdog.py --once          # 只检查一次（给 LaunchAgent 用）
 
 判定（三态）：
   * 心跳新鲜（<= --stale）           → ok，什么都不做
-  * 心跳陈旧/缺失，但进程还在         → 卡死：先 taskkill 再重启
+  * 心跳陈旧/缺失，但进程还在         → 卡死：先杀掉再重启
   * 心跳陈旧/缺失，且进程不在         → 已退出：直接重启
 
-**不要用 os.kill 探活**：Windows 上它对任意信号都走 TerminateProcess，
-探一下就把目标杀了（本项目真实事故）。这里统一用 tasklist / taskkill。
 """
 from __future__ import annotations
 
@@ -56,17 +54,9 @@ def heartbeat_age(path: str = HEARTBEAT, now: float | None = None):
 
 
 def pid_alive(pid: int) -> bool:
-    """进程是否还活着。**Windows 用 tasklist（只读）**，POSIX 才用 os.kill(pid,0)。"""
+    """进程是否还活着：os.kill(pid, 0) 只探测信号权限，不会伤进程。"""
     if not pid:
         return False
-    if os.name == "nt":
-        try:
-            out = subprocess.run(["tasklist", "/FI", "PID eq %d" % int(pid),
-                                  "/NH"], capture_output=True, text=True,
-                                 timeout=10)
-            return str(int(pid)) in (out.stdout or "")
-        except Exception:
-            return False
     try:
         os.kill(int(pid), 0)
         return True
@@ -77,7 +67,6 @@ def pid_alive(pid: int) -> bool:
 def decide(age, alive: bool, stale_s: float) -> str:
     """纯判定：ok / restart（已退出）／kill_restart（还活着但卡住）。
 
-    **先看进程在不在**（r1780）：心跳文件是残留物，进程被强杀后它不会自己变旧。
     旧顺序「心跳新 → ok」会在进程已死时判 ok（实测 08:17 心跳 73s、进程不在、
     判定 ok，服务一直躺着）。所以：不在 → 立刻 restart。
     """
@@ -104,15 +93,11 @@ def _log(msg: str) -> None:
 
 
 def kill_pid(pid: int) -> bool:
-    """结束进程（Windows 用 taskkill /F；POSIX 用 SIGKILL）。"""
+    """结束进程（SIGKILL）。"""
     if not pid:
         return False
     try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(int(pid)), "/F"],
-                           capture_output=True, timeout=15)
-        else:
-            os.kill(int(pid), 9)
+        os.kill(int(pid), 9)
         return True
     except Exception as e:
         _log("结束 pid %s 失败：%s" % (pid, e))

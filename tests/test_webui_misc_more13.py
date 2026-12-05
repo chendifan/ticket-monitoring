@@ -117,12 +117,6 @@ def test_wrap_rhythm_source_pin():
 
 
 
-def test_demobar_link_touch_floor():
-    """demoBar 链接触控地板 36px（源码钉：padding 8px 0 形态）。"""
-    src = _page_src()
-    assert re.search(
-        r"\.demoBar a\{[^}]*padding:8px 0", src), \
-        "demoBar 链接触控地板缺席"
 
 
 # ---- merged from tests/test_r321_webui.py ----
@@ -151,29 +145,6 @@ def _free_port():
 
 # ---------- P3-1: 城市面板触控地板（源码钉 + coarse 行为钉） ----------
 
-def test_demo_statecache_disabled_unit():
-    """单元钉（r321 复现案）：demo 态快照读写禁用——demo 的
-    _State.version 恒 'demo'，快照跨版本守卫（meta.ver != 当前版）
-    在 demo 永真；demo 临时库路径/内容恒定 → sig 恒匹配（sig 不含
-    进程态端口）。双守卫同时失效，旧 demo 进程的快照永久顶替当前
-    进程构建：svc（页脚服务地址）冻结为旧进程端口，且 /api/state
-    未来的任何新键都会被旧快照吞掉（结构性风险）。demo 响应构建
-    毫秒级，快照零收益——demo 态 _state_cache_path 恒 None（读写
-    同断一处收口）。"""
-    import webui
-    old_ver = webui._State.version
-    old_cfg = webui._State.cfg
-    try:
-        webui._State.cfg = {"output": {"db_path": "data/x.db"}}
-        webui._State.version = "demo"
-        assert webui._state_cache_path() is None, \
-            "demo 态仍落快照路径（跨版本守卫在 demo 永真=旧结构永续）"
-        webui._State.version = "9.9.9"
-        assert webui._state_cache_path() is not None, \
-            "非 demo 态快照路径被误伤（生产 SWR 语义必须保留）"
-    finally:
-        webui._State.version = old_ver
-        webui._State.cfg = old_cfg
 
 
 

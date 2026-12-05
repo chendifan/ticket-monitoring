@@ -18,7 +18,6 @@ def _schedule_next(sched, state, job_id="price_monitor"):
     logger = logging.getLogger("ticket-monitor")
     iv = int(state.get("interval_minutes", 30))
     jm = int(state.get("jitter_minutes", 0))
-    # 自适应退避（2026-11-06）：上一轮受阻越多，这一轮推得越远。
     # 由轮末按 `pacing.round_backoff_minutes()` 写入；全绿时会被清回 0，
     # 所以恢复正常后立刻回到正常节奏，不会一路慢下去。
     try:
@@ -31,7 +30,6 @@ def _schedule_next(sched, state, job_id="price_monitor"):
         if sched.get_job(job_id) is None:
             return None
         delta = max(1, iv + _bo + random.uniform(-jm, jm))
-        # r391 / r1761 / r1767：静默窗跳过轮把「距窗口结束的秒数」写进
         # state["wake_at"]，它是**硬计划**——下一轮就排在窗口结束那一刻。
         # 旧实现 `min(delta, _wake/60)` 让它被自然间隔盖住：25 分间隔 +
         # 75 分剩余 → 又排回窗里（05:45→06:13→…），「窗口结束即补采」
@@ -41,7 +39,6 @@ def _schedule_next(sched, state, job_id="price_monitor"):
             # wake_at 是**硬计划**：窗口结束就能采（右开窗，07:00 整已不在
             # 窗内），所以它直接当 delta——既不被自然间隔盖住（旧 min 的
             # bug：25 分间隔 + 75 分剩余 → 又排回窗里），也不额外加余量
-            # （r391：interval 30 + wake 180s 必须 ≤3.5 分钟）。
             delta = max(1.0, _wake / 60.0)
         next_time = datetime.now(sched.timezone) + timedelta(minutes=delta)
         sched.modify_job(job_id, next_run_time=next_time)

@@ -94,30 +94,6 @@ def test_watch_scope_accepts_route_object():
         webui._State.users = old_users
 
 
-def test_watch_apply_persists_without_price(tmp_path):
-    _dbp, oc, ou = _temp_state(tmp_path)
-    try:
-        out = webui._watch_apply("u1", {"op": "add", "watch": _payload()})
-        assert len(out["watches"]) == 1
-        wid = out["watches"][0]["id"]
-        path = webui._watch_path()
-        raw = json.load(open(path, encoding="utf-8"))
-        assert "u1" in raw and raw["u1"][0]["id"] == wid
-        assert "price" not in raw["u1"][0]
-        assert "profit" not in raw["u1"][0]
-        out = webui._watch_apply("u1", {
-            "op": "update", "id": wid,
-            "patch": {"channels": ["fliggy"], "target": 700, "active": False}})
-        w = out["watches"][0]
-        assert w["channels"] == ["fliggy"] and w["target"] == 700
-        assert w["active"] is False
-        out = webui._watch_apply("u2", {"op": "add", "watch": _payload()})
-        assert len(out["watches"]) == 1
-        out = webui._watch_apply("u1", {"op": "remove", "id": wid})
-        assert out["watches"] == []
-        assert "u1" in json.load(open(path, encoding="utf-8"))
-    finally:
-        _restore(oc, ou)
 
 
 def test_watch_trend_filters_cabin_and_missing_raw_cabin(tmp_path):

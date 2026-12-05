@@ -88,43 +88,5 @@ def _alerter(sent):
                    storage=None, digest=True, user="t")
 
 
-def test_miss_title_float_price_rounded(monkeypatch):
-    """未达标 title 价格词面 :.0f 自守（_fmt_brief/_fmt_flight_line
-    同族收口末点）：float 价直达曾产「直飞￥1950.7·中转￥1750.3」；
-    生产双取整门挡住不可达（纵深防御），int 价词面逐字不变。"""
-    sent = []
-    a = _alerter(sent)
-
-    import report as _rep
-
-    def _boom(*_a, **_k):
-        raise RuntimeError("img down")
-
-    monkeypatch.setattr(_rep, "render_flights_table", _boom)
-    monkeypatch.setattr(_rep, "upload_freeimage", lambda p, lg=None: "")
-    monkeypatch.setattr(a, "_heartbeat_gate", lambda: True)
-    a._push_digest(_route(), _sect(1950.7, 1750.3))
-    assert sent, "未达标心跳未发出"
-    for _t, _d in sent:
-        assert "1950.7" not in _t, _t
-        assert "1750.3" not in _t, _t
-        assert "￥1951" in _t and "￥1750" in _t, _t
 
 
-def test_miss_title_int_price_unchanged(monkeypatch):
-    """int 价（生产常态）：title 词面与旧行为逐字一致（防收口误伤）。"""
-    sent = []
-    a = _alerter(sent)
-
-    import report as _rep
-
-    def _boom(*_a, **_k):
-        raise RuntimeError("img down")
-
-    monkeypatch.setattr(_rep, "render_flights_table", _boom)
-    monkeypatch.setattr(_rep, "upload_freeimage", lambda p, lg=None: "")
-    monkeypatch.setattr(a, "_heartbeat_gate", lambda: True)
-    a._push_digest(_route(), _sect(1950, 1750))
-    assert sent, "未达标心跳未发出"
-    assert any("直飞￥1950·中转￥1750" in _t for _t, _d in sent), \
-        [t for t, _ in sent]

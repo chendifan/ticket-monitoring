@@ -14,13 +14,11 @@
 
 没有这三个数，「提升爬取率」只能靠感觉：调快怕封，调慢怕漏。
 
-口径（刻意选窄、可复现）
 -----------------------
 * 一次 `safe_fetch` = 一个样本。**`rows > 0` 才算 ok**，`login/blocked/
   soft_reject/timeout/parse_error` 全算 fail——这与仓库「账本只记事实、
   未登录绝不记 empty」同一条纪律。
 * 区间用 **Wilson 下界**，不是点估计：样本 3 次成功 3 次时下界只有 0.44，
-  不会让程序误以为「100% 稳」而加速。仓库既往的教训（`health_min_samples`
   小于 5 不判、按路径行算成功率会罚错整家渠道）都指向同一个方向。
 * 落盘 `user_data/<profile>/yield_stats.json`，**只做统计不做决策**：
   决策由调用方（`recommend_interval()` 的返回值 / 人）拿数去改配置。
@@ -115,7 +113,6 @@ class YieldLedger:
         ``status``（可选）只做**观测**用：累加进该路径的 ``st`` 直方图。
         没有它的话，账本里 ``fail`` 会把"站点确实没票（empty）"、
         "解析/交互失败（error/timeout）"、"登录墙（login/captcha）"
-        混成一个数字——三者处置方向完全不同（2026-11-05）。
         它**不影响** ok/fail 判定：``empty`` 仍然算"没取到数"，
         新增的只是"为什么没取到"。老账本没有 ``st`` 键，读时用 .get 兜底。
         """
@@ -128,7 +125,6 @@ class YieldLedger:
         if _st:
             hist = p.setdefault("st", {})
             hist[_st] = int(hist.get(_st) or 0) + 1
-        # `why`＝最后一次的**原因原文**（r1063 T75）：只留一条，截断，
         # 否则"为什么失败"只能靠翻日志。
         _d = str(detail or "").strip()
         if _d:
@@ -286,10 +282,10 @@ class YieldLedger:
         """给面板/日志的整体视图。
 
         ``exclude_infra=True`` 时按**通路**重算样本：跳过 ``INFRA_PATHS``
-        （快照恢复/运行时/解析兜底——它们的成败说明的是设备状态，
+        （快照恢复/解析兜底——它们的成败说明的是我方运行时状态，
         不是站点对采集的反应）。``total`` 是历史累计，含 ``is_non_attempt``
         上线前的旧数，改不了；只有在读侧剔除，顶行才等于真实采集口径
-        （app_zhixing 实测 0.60 → 0.99）。
+        （实测 0.60 → 0.99）。
         """
         out = {}
         for plat, rec in self.data.items():
@@ -321,8 +317,7 @@ def user_data_root(config=None, default: str = "user_data") -> str:
 
     优先级：config 显式值 > 环境变量 ``TM_USER_DATA_DIR`` > ``default``。
 
-    为什么要有环境变量这一层（2026-11-05，同类第三次）：
-    测试里的假渠道（app_demo / probe / app_dummy）按"模块默认路径"把账本
+    测试里的假渠道（probe / demo）按"模块默认路径"把账本
     写进了**真实** ``user_data/``，于是 ``scripts/yield_report.py`` 把它们
     当成真渠道渲染成 0% 成功率，还给出"建议间隔 75 分钟"——污染了爬取率
     这张决策表。写点分散在 4 处，逐用例打补丁注定漏，所以按 conftest 既有
@@ -331,7 +326,6 @@ def user_data_root(config=None, default: str = "user_data") -> str:
     为什么 config 优先：生产 ``main.py`` 总会显式传绝对 ``user_data_dir``；
     而"显式传 tmp 并断言落在那里"的既有用例也不该被环境变量改写。
 
-    但**显式传默认值不算显式配置**（2026-11-05 补）：`{"user_data_dir":
     "user_data"}` 与不传等价，全仓 16 个测试文件 22 处都这么写；把它当
     显式配置的话，集中重定向就永远漏这些用例，脏账本会继续长出来。
     """
@@ -363,7 +357,6 @@ def is_paced(paths) -> bool:
     判据：所有路径状态都是 ``paced``（一条都没真发）。只要有一条真跑过
     （哪怕是 timeout/soft_reject），这一轮就是真实样本。
 
-    为什么要有这个概念（2026-11-04）：qunar 国际航线有"配额让位"——
     软空一次就 900s 不再查其它国际线。让位原先被记成 ``soft_reject``，
     于是"我方主动让步"被算成"渠道失败"，账面成功率只剩 50%，
     让人误以为去哪儿被风控了，实际它只是在守配额。
@@ -377,27 +370,23 @@ def is_paced(paths) -> bool:
 # **基础设施通路**：它们的成败说明的是"设备/恢复/运行时"的状态，
 # 不是站点对采集的反应。把它们混进渠道成功率，会把"我方没尝试"
 # 记成"渠道失败"。
-INFRA_PATHS = ("snap-restore", "android-runtime", "android-device",
-               "app-dump", "app-error")
+INFRA_PATHS = ("snap-restore",)
 
 #: 读侧算成功率时要剔除的通路 = 基础设施 + 明确"没发起查询"的两类。
 #:   * ``TRIP``    —— 往返明细本渠道不支持（状态 ``unsupported``）；
-#:   * ``unknown`` —— ``app-silent`` 上线前的旧轮次，连通路都没记。
-#: 两者都不是采集尝试；把它们算进分母，实测把 app_qunar 从 0.28 拖到 0.09，
-#: 让人误判成"整个渠道几乎全挂"。
+#:   * ``unknown`` —— 静默无记录上线前的旧轮次，连通路都没记。
+#: 两者都不是采集尝试；把它们算进分母，实测把某渠道从 0.28 拖到 0.09，
 NO_SAMPLE_PATHS = INFRA_PATHS + ("TRIP", "unknown")
 
 
 def is_non_attempt(paths) -> bool:
     """这一轮**根本没有真正尝试采集**（不支持的通路 / 纯基础设施步骤）。
 
-    为什么需要（2026-11-05 实测）：`app_zhixing` 的账本里
     数据通路 `日历` 成功率 **0.99(636)**，可整渠道被算成 0.59 ——
     因为 266 条 `snap-restore`（登录态快照恢复，永远 rows=0）和
-    52 条 `android-runtime/unsupported`（该通路本渠道不支持）
+    若干条 `unsupported`（该通路本渠道不支持）
     全被当成"采集失败"进了分母。
 
-    这与 `is_paced` 是**同一个病**（"我方主动让位"曾被算成"渠道失败"，
     账面成功率只剩 50%，让人误以为被风控）。原则也照搬：
     **不是采集尝试的轮次，不该进成功率样本**。
 

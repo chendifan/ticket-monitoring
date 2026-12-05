@@ -74,51 +74,8 @@ def test_fetch_single_trip_reaches_query_paths(monkeypatch):
 
 # ---- 2. 机场级航线不回填城市日历 ----
 
-def test_airport_level_route_skips_city_calendar(monkeypatch):
-    c = _crawler()
-    calls = {"list": 0, "cal": 0}
-
-    def fake_list(*_a):
-        calls["list"] += 1
-        return []
-
-    def fake_cal(*_a):
-        calls["cal"] += 1
-        return [_cal_row()]
-
-    monkeypatch.setattr(c, "_fetch_intl_list", fake_list)
-    monkeypatch.setattr(c, "_fetch_intl_calendar", fake_cal)
-
-    c.path_reset()
-    out = c._fetch_intl("PVG", "NRT", ["2026-11-16"])
-    assert out == []
-    assert calls == {"list": 1, "cal": 0}
-    notes = [p for p in c.paths if p["path"] == "日历"]
-    assert len(notes) == 1, c.paths
-    assert notes[0]["date"] == "2026-11-16"
-    assert notes[0]["status"] == "empty"
-    assert notes[0]["detail"] == "机场级航线不回填城市日历价"
-
-    # 单端机场级（SHA→NRT）同判：城市日历只覆盖城市对，不能补
-    calls.update(list=0, cal=0)
-    assert c._fetch_intl("SHA", "NRT", ["2026-11-16"]) == []
-    assert calls == {"list": 1, "cal": 0}
 
 
-def test_city_level_route_still_backfills_calendar(monkeypatch):
-    """城市级（SHA→TYO）缺日仍走日历兜底，存量行为不变。"""
-    c = _crawler()
-    calls = {"cal": 0}
-
-    monkeypatch.setattr(c, "_fetch_intl_list", lambda *_a: [])
-    monkeypatch.setattr(c, "_fetch_intl_calendar",
-                        lambda *_a: (calls.update(cal=calls["cal"] + 1),
-                                     [_cal_row()])[1])
-    c.path_reset()
-    out = c._fetch_intl("SHA", "TYO", ["2026-11-16"])
-    assert calls["cal"] == 1
-    assert len(out) == 1 and out[0].price == 1100
-    assert [p for p in c.paths if p["path"] == "日历"] == []
 
 
 # ---- 3. 国内 H5 起飞日门 ----

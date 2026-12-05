@@ -38,8 +38,7 @@ def _dual_sections():
 
 def _slim_desp(route):
     a = Alerter(_lg.getLogger("t"), storage=None, digest=True)
-    return a._digest_payload([(route, _dual_sections())], fresh=False,
-                             with_tables=False, with_charts=False)["desp"]
+    return a._digest_payload([(route, _dual_sections())], fresh=False)["desp"]
 
 
 def test_slim_dual_price_overwide_domain_lands_within_budget():

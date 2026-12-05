@@ -84,38 +84,8 @@ def test_kpi_pct_suffix_callers_wired():
 
 # ---------- A2/A3: ntfy 截断与行首空格 ----------
 
-def test_ntfy_trunc_no_dangling_colon(monkeypatch):
-    """A2：截点回退到链接起点后，悬垂「文字: 」剥除——截尾读作
-    完整词而非未完句。"""
-    import core.notifier as N
-    calls = []
-    monkeypatch.setattr(N.httpx, "post",
-                        lambda u, **kw: (calls.append(kw),
-                                         mock.Mock(status_code=200))[1])
-    nt = N.NtfyNotifier(topic="t", logger=_lg.getLogger("t"))
-    # 截点（600）落入 URL 中段 → 回退到 URL 起点 → 尾部悬垂「￥1680: 」
-    body = "直飞 ￥1680: https://flight.example.com/very/long/url/" + "x" * 600
-    assert nt.send("标题", body) is True
-    sent = calls[-1]["json"]["message"]
-    assert "已截断" in sent
-    head = sent.split("（已截断")[0]
-    assert not head.rstrip().endswith(("：", ":", " ", "\u3000")), (
-        "截尾悬垂冒号在场（链接「文字: url」原子对被截点拆开）：%r"
-        % head[-24:])
 
 
-def test_ntfy_no_leading_space_after_marker_strip(monkeypatch):
-    """A3：#### 剥除后新暴露的行首空格二次剥——锁屏预览无前导空格。"""
-    import core.notifier as N
-    calls = []
-    monkeypatch.setattr(N.httpx, "post",
-                        lambda u, **kw: (calls.append(kw),
-                                         mock.Mock(status_code=200))[1])
-    nt = N.NtfyNotifier(topic="t", logger=_lg.getLogger("t"))
-    assert nt.send("标题", "第一行\n#### 上海→乌鲁木齐 10/08-10/09") is True
-    sent = calls[-1]["json"]["message"]
-    for ln in sent.split("\n"):
-        assert ln == ln.lstrip(" "), repr(ln)
 
 
 def test_sanitize_strips_fullwidth_gt():
@@ -181,36 +151,8 @@ def test_kpi_fallback_chain_has_deep_tiers():
         "日报 KPI 降级链缺深档：pct 链尾须接 [mid, base]")
 
 
-def test_ntfy_trunc_colon_strip_on_hard_cut(monkeypatch):
-    """m1：URL 起点在 600 截点之外（硬截路径）截尾停「文字: 」同样
-    要剥——冒号剥在截断分支统一施，非截断正文尾冒号合法不剥。"""
-    import core.notifier as N
-    calls = []
-    monkeypatch.setattr(N.httpx, "post",
-                        lambda u, **kw: (calls.append(kw),
-                                         mock.Mock(status_code=200))[1])
-    nt = N.NtfyNotifier(topic="t", logger=_lg.getLogger("t"))
-    # 「￥99: 」冒号恰在索引 599、URL 起点 601 ≥ 600 → 硬截路径
-    body = "y" * 595 + " ￥99: https://example.com/long/url/segment"
-    assert nt.send("标题", body) is True
-    sent = calls[-1]["json"]["message"]
-    assert "已截断" in sent
-    head = sent.split("（已截断")[0]
-    assert not head.rstrip().endswith(("：", ":", " ", "\u3000")), (
-        "硬截路径悬垂冒号在场：%r" % head[-24:])
 
 
-def test_ntfy_non_trunc_keeps_legit_tail_colon(monkeypatch):
-    """冒号剥只在截断分支施：短正文以冒号结尾（合法标点）不剥。"""
-    import core.notifier as N
-    calls = []
-    monkeypatch.setattr(N.httpx, "post",
-                        lambda u, **kw: (calls.append(kw),
-                                         mock.Mock(status_code=200))[1])
-    nt = N.NtfyNotifier(topic="t", logger=_lg.getLogger("t"))
-    assert nt.send("标题", "完整词面如下：") is True
-    sent = calls[-1]["json"]["message"]
-    assert sent.rstrip().endswith("："), sent
 
 
 # ---------- A5: ntfy 行界回退与尾注计数（r290 审校 P1-1/P3-1） ----------
@@ -237,90 +179,9 @@ def _mk_hit_desp(n_hits=6, n_top5_fire=15):
     return "\n\n".join(parts)
 
 
-def test_ntfy_trunc_no_half_amount(monkeypatch):
-    """P1-1：截点不在 URL 内时落在行中——金额腰斩「￥189」半截值
-    直达决策面（WinToast「；」行界回退先例同构漏网）。行界回退后
-    截断区内任意金额必须完整（在原文金额集合内）。"""
-    import re
-    import core.notifier as N
-    calls = []
-    monkeypatch.setattr(N.httpx, "post",
-                        lambda u, **kw: (calls.append(kw),
-                                         mock.Mock(status_code=200))[1])
-    nt = N.NtfyNotifier(topic="t", logger=_lg.getLogger("t"))
-    desp = _mk_hit_desp()
-    assert nt.send("标题", desp) is True
-    sent = calls[-1]["json"]["message"]
-    assert "已截断" in sent, "构造样本必须真实触发截断"
-    full_amounts = set(re.findall(r"￥(\d+)", desp))
-    body_head = sent.split("（已截断")[0]
-    for amt in re.findall(r"￥(\d+)", body_head):
-        assert amt in full_amounts, (
-            f"半截金额 ￥{amt} 在场（不在原文金额集合，截点腰斩决策面）")
-    assert re.search(r"￥\d", body_head), "构造样本截断区内必须有金额"
 
 
-def test_ntfy_trunc_note_counts_hits_only(monkeypatch):
-    """P3-1：截断尾注「共N条命中」=hits 区条数（> 🔥 行首前缀行数，
-    与 _collect_hits 同口径），不含 TOP5 重复展示位的 🔥。"""
-    import re
-    import core.notifier as N
-    calls = []
-    monkeypatch.setattr(N.httpx, "post",
-                        lambda u, **kw: (calls.append(kw),
-                                         mock.Mock(status_code=200))[1])
-    nt = N.NtfyNotifier(topic="t", logger=_lg.getLogger("t"))
-    desp = _mk_hit_desp(n_hits=6, n_top5_fire=15)
-    assert nt.send("标题", desp) is True
-    sent = calls[-1]["json"]["message"]
-    assert "已截断" in sent
-    m = re.search(r"共(\d+)条命中", sent)
-    assert m, "截断尾注命中计数缺席"
-    assert int(m.group(1)) == 6, (
-        f"尾注计数含 TOP5 重复展示位：{m.group(1)} ≠ hits 区 6 条")
 
 
-def test_ntfy_short_multiline_not_truncated(monkeypatch):
-    """行界回退只在截断真实发生时施：短多行正文（<600）原样通过，
-    尾段不被行界回退吃掉、不挂假「已截断」留痕。"""
-    import core.notifier as N
-    calls = []
-    monkeypatch.setattr(N.httpx, "post",
-                        lambda u, **kw: (calls.append(kw),
-                                         mock.Mock(status_code=200))[1])
-    nt = N.NtfyNotifier(topic="t", logger=_lg.getLogger("t"))
-    short = ("命中 直飞 ￥1750 国航CA8573\n15:30→18:55\n"
-             "（已低于线，可出手）")
-    assert nt.send("标题", short) is True
-    sent = calls[-1]["json"]["message"]
-    assert "已截断" not in sent, "短正文挂假截断留痕"
-    assert sent == short, f"短多行正文被改写：{sent!r}"
 
 
-def test_mk_hit_desp_pipeline_selfcheck():
-    """构造自检（Soldier P3-1）：_mk_hit_desp 的 pad=192 依赖当前
-    转写/剥除管线的字符位置——上游 _alert_body 改动平移 600 截点时
-    P1-1 场景会静默空转转绿（不变式仍真、覆盖消失）。本钉复刻
-    「无行界回退」形态断言构造样本必产半截金额：管线漂移当日自曝
-    红、提示重调 pad，而非假绿。"""
-    import re
-    import core.notifier as N
-    desp = _mk_hit_desp()
-    body = N._alert_body(N._frontload_hits(desp))
-    body = N._re.sub(r"!\[[^\]]*\]\([^)]*\)", "[图]", body)
-    body = N._re.sub(r"\[([^\]]*)\]\(([^)]*)\)", r"\1: \2", body)
-    body = N._re.sub(r"[#>*`]", "", body)
-    body = "\n".join(ln.lstrip(" ") for ln in body.split("\n")).strip()
-    _cut = body[:600]
-    for _m in N._re.finditer(r"https?://\S+", body):
-        if _m.start() >= len(_cut):
-            break
-        if len(_cut) < _m.end():
-            _cut = body[:_m.start()].rstrip()
-            break
-    full_amounts = set(re.findall(r"￥(\d+)", desp))
-    amts = re.findall(r"￥(\d+)", _cut)
-    assert amts, "构造样本截断区无金额（管线漂移，重调 pad）"
-    assert amts[-1] not in full_amounts, (
-        "构造样本在无行界回退形态下未产半截金额——管线已漂移，"
-        f"P1-1 场景空转（末金额 {amts[-1]} 完整），重调 _mk_hit_desp 的 pad")

@@ -2,7 +2,6 @@
 """渠道健康时间线：从 monitor.log 解析近 N 小时每渠道×每轮状态。
 
 纯函数、零依赖。日志行格式（本项目 setup_logger 打出）：
-    2026-09-09 14:00:17 [INFO] ticket-monitor: [qunar] 2026-10-05 最低价 ￥1926（…）
 
 轮边界：`===== 开始一轮扫描 =====` / `===== 本轮扫描结束 =====`。
 状态归并（每轮×每渠道）：
@@ -14,13 +13,13 @@
 import re
 from datetime import datetime, timedelta
 
-# 从单一事实源派生：新增 App 渠道时这里不必再改一次
+# 从单一事实源派生：新增渠道时这里不必再改一次
 # （写死清单会让新渠道的日志行被 _PLAT 静默丢弃，
 # 表现为「采到了但健康卡整条渠道不存在」）。
-from core.channels import APP_CHANNELS, BROWSER_CHANNELS  # noqa: E402
+from core.channels import BROWSER_CHANNELS  # noqa: E402
 
 PLATFORMS = BROWSER_CHANNELS
-_PLAT_ALT = "|".join(BROWSER_CHANNELS + APP_CHANNELS)
+_PLAT_ALT = "|".join(BROWSER_CHANNELS)
 
 _LINE = re.compile(
     r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[([A-Z]+)\] [\w.\-]+: (.*)$")
@@ -36,21 +35,9 @@ _DATE = re.compile(r"(20\d{2}-\d{2}-\d{2})")
 
 # 真实出价三族同权：国内列表「最低价」、国际明细「最低含税价」、
 # 国际日历「日历最低含税价」。旧单串只认国内列表，国际四渠道即使
-# 每轮出价也被记 fail（r355 实锤：ctrip/fliggy/tuniu 连续 91 轮红）。
 _OK_PRICE = re.compile(
     r"(?:日历最低含税价|最低含税价|最低价)\s*[￥¥]\s*([\d,]+)")
 _DETAIL_COUNT = re.compile(r"明细\s*[1-9]\d*\s*条")
-# App 渠道（智行/去哪儿 App）的出数日志只有这一种措辞：
-#   `[app_zhixing] 抓取完成，得到 1 条记录`
-# 它既不含「最低价 ￥」，也不含「明细 N 条」，于是落进「无事件」分支
-# ——`ok=0,tot=0` → 判 fail。实测（2026-11-01）生产账本同一轮
-# `app_zhixing` 有 32 条 ok、日志 08:02/08:06/08:10 三次「得到 1 条」，
-# 健康卡却写「抓取失败（原因待核对）」。N 必须 >0 才算出数
-# （「得到 0 条记录」是空，不是成功）。
-_APP_ROWS = re.compile(r"抓取完成，得到\s*([1-9]\d*)\s*条")
-# 「得到 0 条」是**空结果**，不是抓取失败：App 端真跑通了、只是这天没票。
-# 落成 fail 会让人去查根本不存在的问题（重登/换网络）。
-_APP_EMPTY = re.compile(r"抓取完成，得到\s*0\s*条")
 _FAIL_DATED = ("达到最大重试圈数", "未解析到价格", "未拿到真实价格",
                "未拿到日历价")
 # 非法链接/会话门拒也可能来自签名、入口或业务校验，不能证明认证失效。
@@ -60,15 +47,13 @@ _EXC_MARK = "请求异常"
 _RETRY_MARKS = ("命中风控", "疑似限流", "后第")
 # 1999 软拒/软空：不是「无票」，也不是登录墙——认证 Cookie 仍在场、
 # 已按限流退避。健康卡必须说「软拒/已退避、不要重登」，不能写成
-# 「无符合条件的航班」把人推去换日期/重登（2026-11-03 线上 qunar 国际）。
 _SOFT_MARKS = ("1999/8", "软拒", "软空")
 # 原站明确“没有符合条件的航班”是空结果，不是抓取失败；1999 既可能
 # 是登录墙也可能是无票，只有带这些消息词才归 empty。
 _EMPTY_MARKS = ("没有查询到符合条件的航班", "未查询到符合条件的航班",
                 "没有查询到", "未查询到", "无航班", "no flight")
 _MAINT_MARK = "进入维护模式"
-# App 导航/选址失败：没有完成查询，不能因为末尾的「得到 0 条」就记成
-# 真无票（2026-11-02 线上：智行设目的地失败后健康卡写「本轮无票」）。
+# 导航/选址失败：没有完成查询，不能因为末尾的「得到 0 条」就记成
 _ROUTE_FAIL_MARKS = ("设置航线失败", "首页未就绪", "设出发城市失败",
                      "设到达城市失败", "选日期失败", "往返导航失败",
                      "没能回到机票首页")
@@ -250,20 +235,10 @@ def parse_health(log_text, now=None, hours=24):
         dm = _DATE.search(rest)
         d = dm.group(1) if dm else None
         okm = _OK_PRICE.search(msg)
-        app_rows = _APP_ROWS.search(msg)
         auth_reason = next((k for k in _AUTH_MARKS if k in msg), "")
         if _MAINT_MARK in msg:
             maint.add(plat)
             ev["note"] = "渠道维护模式"
-        elif app_rows:
-            # App 渠道出数（见 _APP_ROWS 注释）：日志不带日期，用去程日
-            # 兜底；仍无日期时用「本渠道本轮出过数」占一位，语义是
-            # 「这一轮采到了」，不是「某天采到了」。
-            ev["ok"].add(d or ("app:" + plat))
-            if ev["kinds"].get(d or plat) != "detail":
-                ev["kinds"][d or plat] = "detail"
-            _record_evidence(plat, _evidence_scope(msg), ts, "detail_at")
-            maint.discard(plat)
         elif okm and d:
             ev["ok"].add(d)
             # 同日先后出现日历与明细时以明细为准（明细信息量更高），
@@ -296,15 +271,11 @@ def parse_health(log_text, now=None, hours=24):
             else:
                 ev["generic_fail"] += 1
             if not ev["note"]:
-                ev["note"] = "App 导航失败（未完成查询）"
+                ev["note"] = "导航失败（未完成查询）"
         elif any(k in msg for k in _SOFT_MARKS):
             ev["empty"] += 1
             if not ev["note"]:
                 ev["note"] = "渠道软拒（1999）已退避；不是无票"
-        elif _APP_EMPTY.search(msg):
-            ev["empty"] += 1
-            if not ev["note"]:
-                ev["note"] = "本轮无票（得到 0 条）"
         elif any(k in msg for k in _EMPTY_MARKS):
             ev["empty"] += 1
             if not ev["note"]:

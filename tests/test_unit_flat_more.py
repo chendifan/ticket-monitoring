@@ -88,7 +88,7 @@ def test_login_rows_are_single_column_table_rows_at_all_widths():
     for s in (
         "#loginRows .lggrid{display:grid;grid-template-columns:1fr!important;gap:0!important}",
         # 名字列必须是**内容宽**（max-content），不能定宽：r708 用户实测
-        # 「智行 App」在 170px 定宽下被 ellipsis 截成「智行 A…」。判据守
+        # 长渠道名在 170px 定宽下被 ellipsis 截断。判据守
         # 的是三列结构与操作列定宽，不是那个具体像素值。
         "#loginRows .lgcard{display:grid;grid-template-columns:max-content minmax(0,1fr) 96px!important;",
         'grid-template-areas:"name info act"!important;',

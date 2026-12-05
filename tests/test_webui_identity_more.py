@@ -21,19 +21,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = webui_full_src()
 
 
-def test_payload_carries_fingerprint_audit():
-    pl = webui._strategy_payload()
-    fp = pl.get("fingerprint")
-    # r1063 T32：三段——桌面档 / 移动档 / App 机型池（PC 与 App 同表）
-    assert isinstance(fp, list) and len(fp) == 3, fp
-    names = [x["name"] for x in fp]
-    assert names == ["桌面档", "移动档", "App 机型池"], names
-    for x in fp:
-        assert "count" in x and "text" in x
-        assert x["count"] == 0, ("仓库默认档应该没有矛盾：%s" % x)
-        assert "已知矛盾全清" in x["text"]
-
-
 def test_panel_renders_fingerprint_line():
     assert "function stratFpHTML(){" in SRC
     assert "h+=stratFpHTML();" in SRC, "面板没挂这一行"

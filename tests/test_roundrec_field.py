@@ -106,7 +106,7 @@ _ROUND_HTML = """
 
 
 
-# ---- webui 消费端源码锚（字符串在场锚；行为面归 uitest/真机） ----
+# ---- webui 消费端源码锚（字符串在场锚；行为面归 e2e 用例） ----
 
 def test_webui_round_whitelist_and_gate():
     import webui

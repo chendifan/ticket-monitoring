@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 后台启动机票监控（Linux / macOS）
-# 与 Windows 的 start.ps1 对称：写 .monitor.pid、日志落 logs/。
+# 后台启动机票监控（macOS）
+# 写 .monitor.pid、日志落 logs/。
 # 用法：bash start.sh            停止：bash stop.sh
 set -euo pipefail
 cd "$(dirname "$0")"

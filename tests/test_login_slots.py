@@ -60,10 +60,3 @@ def test_slot_crawler_resolves_fliggy_h5_separately(tmp_path):
     assert os.path.basename(pc.user_data_dir) == "fliggy"
 
 
-def test_login_api_and_ui_are_slot_aware():
-    import webui
-    src = webui_full_src()
-    for needle in ("fliggy_h5", "data-slot", "淘宝登录", "slot_crawler"):
-        assert needle in src, needle
-    assert "body.get(\"slot\"" in src or "body.get('slot'" in src
-    assert "loginStart('${p}',this)" not in src

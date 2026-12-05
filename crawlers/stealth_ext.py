@@ -240,7 +240,6 @@ def extra_js(fp: dict) -> str:
     """返回已替换占位符的扩展脚本；任何异常返回空串（不能拖垮主脚本）。
 
     ``fp`` 用 ``BaseCrawler.fingerprint()`` 的既有字段（ua/viewport/seed/
-    is_mobile），**不新增键**——``test_r394`` 钉死了那个字段集。
     """
     try:
         fp = fp or {}

@@ -4,15 +4,15 @@
 为什么要有这一层
 ----------------
 现在这些信号分散在各个模块里，各自反应：``ChannelBreaker`` 只管熔断、
-``Pacing`` 只管节奏、``app_base`` 只管账本、身份层只管身份。结果是
+``Pacing`` 只管节奏、解析层只管解析。结果是
 「每个部件都在动，但没人回答一个整体问题」：
 
-    这一轮到底该**继续、降速、停 40 分钟、还是换设备**？
+    这一轮到底该**继续、降速、还是停 40 分钟**？
 
-真实现场就吃过这个亏：携程 App 连续登录失败时，程序按 30 分钟节奏一直
+真实现场就吃过这个亏：携程连续登录失败时，程序按 30 分钟节奏一直
 重试，而**每次失败的登录尝试本身就是加分项**——越试越像撞库，三天后
-同一个账号连 PC 端都开始要短信。降速救不了「已经踩到设备规则」的账号，
-继续试也救不了「IP 已被标记」的会话。
+同一个账号连 PC 端都开始要短信。降速救不了已经被标记的账号，继续试
+也救不了已被标记的会话。
 
 评分口径（每项都是**可观测事实**，不是猜测）
 -------------------------------------------
@@ -21,11 +21,9 @@
 ======================  =====  ==========================================
 403 / 429 / 503         28     响应状态（base._watch_retry_after）
 202 空体 / 444 软拒     14     base.last_soft_reject
-滑块 / 点选 / 人机验证  30     challenge.classify_text / app_blockers
-登录墙（会话失效）      18     app_base.is_login_wall
+滑块 / 点选 / 人机验证  30     challenge.classify_text
+登录墙（会话失效）      18     调用方传入 login_wall
 登录失败连击            6×n    LoginLedger（本模块）
-身份自检分低            (100-分)/4   android.fingerprint.audit
-隐藏自检分低            (100-分)/4   android.stealth.detect
 当前是否处于限速压力    12     pacing.TokenBucket.wait_hint
 ======================  =====  ==========================================
 
@@ -33,17 +31,13 @@
 -------------------------------------------------------
 ``calm``(<25) → 照常；``watch``(<45) → 提速间隔 1.5×；
 ``slow``(<65) → 间隔 2.5×、只跑快层；``pause``(<80) → 熔断 30–60min；
-``human``(>=80) → 停下来等人工过验证；其中**设备项占主导时**给 ``rotate``
-（换身份）——这是「降速无效、只有换设备有用」的唯一出口。
+``human``(>=80) → 停下来等人工过验证。
 
 刻意不做的事
 ------------
-* 不自动换身份：换身份 = 一次「新设备登录」，会触发二次校验。给建议，
-  由操作员或显式命令决定（``fingerprint.rotate``）。
 * 不写进 ``Pacing`` 的既有决策：本模块只**读** pacing 的快照再算分，
   避免把已经被 852 个测试钉住的节奏逻辑改出回归。
 
-阈值从哪来（r1063 T4 参数化）
 -----------------------------
 上面那张「档位表」里的分数分界与登录退避阶梯**不再是本模块的常量**：
 它们登记在 `core/strategy_contract.py` 的 `risk_bands` 策略里
@@ -54,7 +48,6 @@ cfg 键 `crawler.risk.levels.*` / `crawler.risk.login_backoff_s`），
 下一次分档就按新值走，不需要重启、不需要重建账本对象。
 
 为什么不缓存成模块常量：缓存就是「配了不生效」的另一种写法（改完配置
-程序照旧按老数字分档，还没有任何日志）。`tests/test_r1063_risk_params_
 equivalent.py` 用「同一份配置单例改完再 `evaluate()`」钉这一条。
 
 用户把值写坏（`watch: "低"`、`login_backoff_s: "0,90,300"`）→ **退回目录里
@@ -71,7 +64,7 @@ import time
 
 from core import strategy_params as sp
 
-LEVELS = ("calm", "watch", "slow", "pause", "human", "rotate")
+LEVELS = ("calm", "watch", "slow", "pause", "human")
 
 # 本模块的语义键 → 参数层 pid（对照表只装 **pid 字符串**，不装数值）。
 # 存在的意义：①「哪些数字是可调的」一眼可查；② 审计矩阵的 `configurable`
@@ -91,11 +84,9 @@ RISK_PIDS = {
 # 改坏到转不动」时用——那种时候宁可按搬家前的口径分档，也不能把异常抛进
 # `evaluate()` / `note_result()` 的调用链（下游是裸 `except Exception`，会把
 # 异常吞成「放行」）。两份字面量与参数层默认值的逐位一致由
-# `tests/test_r1063_risk_params_equivalent.py` 钉住（漂移当场红）。
 LEVEL_DEFAULTS = {"watch": 25, "slow": 45, "pause": 65, "human": 80}
 
 # 搬家前的默认退避阶梯（秒）。第 n 次连击失败后应等这么久再试。
-# `tests/test_r911_web_stealth_human_risk.py` 仍按
 # `riskscore.LOGIN_BACKOFF[3]` 对照阶梯（那份门禁不许改），所以常量留在原处。
 LOGIN_BACKOFF = (0, 90, 300, 900, 1800, 3600, 7200)
 
@@ -111,8 +102,6 @@ ADVICE = {
               "text": "停 30–60 分钟再跑，别再喂失败样本"},
     "human": {"speed": 3.0, "pause_s": 3600, "paths": "none",
               "text": "停手，等人工在可见窗口过验证/重登"},
-    "rotate": {"speed": 3.0, "pause_s": 3600, "paths": "none",
-               "text": "设备侧已命中规则：考虑换身份（fingerprint.rotate）"},
 }
 
 
@@ -125,9 +114,8 @@ _LOG = logging.getLogger(__name__)
 def _say_bad(param, raw, warn: list = None) -> None:
     """坏值的说明句**只落一处**：有收集器就进 `reasons`，没有就打 warning 日志。
 
-    为什么两路都要有（复核 2026-11-06 Important 2）：`evaluate()` 会把本次
     `reasons` 传下来，坏值于是跟着决策一起被
-    `crawlers/app_base.py` 记成 warning；但 `LoginLedger.backoff_s()` 这条路上
+    `crawlers/base.py` 记成 warning；但 `LoginLedger.backoff_s()` 这条路上
     没有 reasons 可写——它以前就**完全不吭声**，用户把
     `crawler.risk.login_backoff_s` 写成 `"0,90,300"` 时程序默默用默认阶梯，
     任何地方都不留痕。日志是那条路唯一的出口，不许省。
@@ -144,8 +132,7 @@ def _say_bad(param, raw, warn: list = None) -> None:
 def _on(pid: str, plat: str = "") -> bool:
     """读一条策略的 `enabled` 开关（r1063 T12c），**缺省 True＝今天的行为**。
 
-    本模块管两条：`risk_bands`（分档线还生不生效）与 `rotate_advice`
-    （还要不要建议换身份——它只建议、从不执行，所以"关掉"就是不再提示）。
+    本模块只管 `risk_bands`（分档线还生不生效）。
     读不懂按开启处理并留痕：拼错的 `flase` 静默关掉一条分档策略，比报错更难查。
     """
     try:
@@ -219,7 +206,6 @@ def _levels(warn: list = None, plat: str = "") -> tuple:
 def _levels_on(warn: list = None, plat: str = "") -> tuple:
     """分档线**在生效时**才返回四道门；`risk_bands.enabled=False` → 只有一个 calm。
 
-    r1063 T12c：风险分档是「处置」的一部分——关掉它，风险分仍然照算、面板照显
     （关处置不关记账），只是不再据此改姿态（`calm` 通路：不降速、不停手）。
     """
     if not _on("risk_bands.enabled", plat):
@@ -274,8 +260,8 @@ def _num(v, default=0.0):
 
 
 def evaluate(signals: dict) -> dict:
-    """按可观测信号算风险分。返回 ``{score, level, advice, reasons,
-    device_driven}``；``signals`` 缺失的项按 0 计（不猜）。
+    """按可观测信号算风险分。返回 ``{score, level, advice, reasons}``；
+    ``signals`` 缺失的项按 0 计（不猜）。
 
     分界在**这一刻**从参数层现读（`crawler.risk.levels.*`）；`signals` 里带
     ``plat`` 时按该渠道求值，于是 `risk_bands` 声明的 channel 级覆盖真生效。
@@ -283,8 +269,6 @@ def evaluate(signals: dict) -> dict:
     s = signals if isinstance(signals, dict) else {}
     score = 0.0
     reasons = []
-    device_points = 0.0
-
     # 1) HTTP 拒绝
     codes = [int(_num(c)) for c in (s.get("statuses") or [])]
     hard = [c for c in codes if c in (403, 429, 503)]
@@ -309,19 +293,6 @@ def evaluate(signals: dict) -> dict:
         add = min(30.0, 6.0 * streak)
         score += add
         reasons.append("登录连续失败 %d 次（+%d）" % (streak, int(add)))
-        device_points += add * 0.5
-    # 6) 身份/隐藏自检
-    for key, label in (("identity_score", "设备身份"), ("stealth_score", "root/模拟器")):
-        val = s.get(key)
-        if val is None:
-            continue
-        gap = max(0.0, 100.0 - _num(val))
-        if gap > 0:
-            add = gap / 4.0
-            score += add
-            reasons.append("%s自检 %d 分（残留 +%d）" % (label, int(_num(val)),
-                                                        int(add)))
-            device_points += add
     # 7) 限速压力
     if s.get("rate_pressure"):
         score += 12
@@ -333,16 +304,11 @@ def evaluate(signals: dict) -> dict:
     plat = str(s.get("plat") or "")
     level = next((lv for lo, lv in _levels_on(reasons, plat) if score >= lo),
                  "calm")
-    # 设备项主导（占分过半）且已到 human 档 → 建议换身份
-    if level == "human" and device_points >= score * 0.5:
-        level = "rotate"
-        reasons.append("命中项以设备为主：降速无效，需换身份")
     return {
         "score": score,
         "level": level,
         "advice": dict(ADVICE.get(level, ADVICE["calm"])),
         "reasons": reasons,
-        "device_driven": device_points >= score * 0.5,
     }
 
 
@@ -390,7 +356,7 @@ class LoginLedger:
             r = {}
             self.data[str(plat)] = r
         for k in ("attempts", "fails", "streak", "last_attempt", "last_ok",
-                  "last_fail", "next_allowed", "device_risk"):
+                  "last_fail", "next_allowed"):
             r.setdefault(k, 0 if k not in ("last_ok",) else 0)
         return r
 
@@ -402,8 +368,7 @@ class LoginLedger:
         self._save()
         return r
 
-    def note_result(self, plat: str, ok: bool, *, device_risk: bool = False,
-                    now: float = None) -> dict:
+    def note_result(self, plat: str, ok: bool, now: float = None) -> dict:
         ts = float(now if now is not None else time.time())
         r = self.rec(plat)
         if ok:
@@ -414,8 +379,6 @@ class LoginLedger:
             r["fails"] = int(r.get("fails") or 0) + 1
             r["streak"] = int(r.get("streak") or 0) + 1
             r["last_fail"] = ts
-            if device_risk:
-                r["device_risk"] = int(r.get("device_risk") or 0) + 1
             r["next_allowed"] = ts + self.backoff_s(plat, now=ts)
         self._save()
         return r
@@ -445,17 +408,6 @@ class LoginLedger:
     def allow(self, plat: str, now: float = None) -> bool:
         return self.wait_s(plat, now=now) <= 0
 
-    def should_rotate(self, plat: str) -> bool:
-        """设备风险计数 ≥3 且连击 ≥2 → 建议换身份（不自动执行）。
-
-        `rotate_advice.enabled` 关掉 → 不再给这条建议（它只建议、从不执行，
-        所以关掉就是「别在面板上催我换身份」；设备风险计数照旧累积）。
-        """
-        if not _on("rotate_advice.enabled", plat):
-            return False
-        r = self.rec(plat)
-        return int(r.get("device_risk") or 0) >= 3 and int(r.get("streak") or 0) >= 2
-
     def signals(self, plat: str) -> dict:
         r = self.rec(plat)
         return {"login_fail_streak": int(r.get("streak") or 0)}
@@ -473,17 +425,15 @@ def default_ledger(user_data_dir: str = "user_data",
 # ---------------------------------------------------------------------------
 def assess(plat: str, *, ledger: LoginLedger = None, statuses=None,
            soft=False, captcha=False, login_wall=False,
-           identity_score=None, stealth_score=None,
            rate_pressure=False, blocked=False) -> dict:
     """一句话入口：``assess("ctrip", ledger=led)`` → 评分 + 建议。
 
-    ``blocked`` 只接受、不参与打分：App 账本里的 ``blocked`` 同时包含
-    「人机验证」和「关不掉的广告/ANR」，后者不是风控信号。传进来只是让
+    ``blocked`` 只接受、不参与打分：路径账本里的 ``blocked`` 同时包含
+    「人机验证」和「界面被挡住」，后者不是风控信号。传进来只是让
     调用方能无脑透传账本键，不会因为是「被挡住」就被算成命中。
     """
     sig = {"statuses": list(statuses or []), "soft": soft,
            "captcha": captcha, "login_wall": login_wall,
-           "identity_score": identity_score, "stealth_score": stealth_score,
            "rate_pressure": rate_pressure,
            # 渠道名进 signals 只为了让 `risk_bands` 的 channel 级覆盖生效
            # （分界参数带 plat 求值）；它不参与打分，也不会出现在返回里
@@ -499,7 +449,6 @@ def assess(plat: str, *, ledger: LoginLedger = None, statuses=None,
     if ledger is not None:
         try:
             out["login_wait_s"] = ledger.wait_s(plat)
-            out["rotate_suggested"] = ledger.should_rotate(plat)
         except Exception:
             pass
     return out

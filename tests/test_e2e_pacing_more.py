@@ -164,9 +164,7 @@ def _cols(page):
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-LATIN_IDS = ("app-list", "app-route", "app-blocker", "app-dump",
-             "app-error", "android-runtime", "android-device",
-             "snap-restore")
+LATIN_IDS = ("snap-restore", "web-silent")
 
 
 def _src():

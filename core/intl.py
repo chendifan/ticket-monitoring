@@ -7,7 +7,6 @@
   （香港/澳门/台北等港澳门票在 OTA 语境走国际票体系，字典自带的
   前缀标记直接复用），再并 MAINLAND_AIRPORTS_EXTRA 机场级补充
   （城市字典是城市码口径，PEK/PKX 等机场码不在其中，缺了会把
-  大陆机场误判国际）；
 - 时区表存 IANA 名：偏移由 zoneinfo 按采集时刻实时算（DST 正确，
   静态数字表在欧美夏令时错 1 小时），爬虫解析时落数进元素
   tz_dep/tz_arr；未知码不落时区键 → flightnorm 国际档信渠道时长。
@@ -24,7 +23,6 @@ _MAINLAND = {code for name, code in CITY.items()
              if not str(name).startswith("中国")}
 
 # 大陆机场三字码补充（城市字典是城市码口径；PEK/PVX 这类机场码不在
-# CITY 值域，缺补会把大陆机场误判国际）。只收确定性高的大陆机场码；
 # 漏收的真代价=该机场航线被分流国际端点，宁全勿缺
 _MAINLAND_AIRPORTS_EXTRA = {
     # 华北东北
@@ -187,7 +185,6 @@ INTL_CITY_HOT = [
 # 中文名官方口径——补齐手工精选未收录的目的地【富国岛/清州/第比利
 # 斯/马德里…】，面板「国际」完整度对齐渠道权威）。缺者补入不覆盖：
 # 精选段是场级全名（东京成田/曼谷素万那普双场城市族），官方城市级
-# 短名兜底会把它盖回歧义名（裸 update 曾实锤，钉运行时真值守卫）
 INTL_CITY_NAME.update(
     {k: v for k, v in OFFICIAL_INTL_NAME.items() if k not in INTL_CITY_NAME})
 
@@ -244,8 +241,6 @@ INTL_TZ.update({
     "APW": "Pacific/Apia",
 })
 
-# 国际城市全拼（r326：面板「国际」页签拼音搜索路——README 三路搜索
-# 承诺面，拼音路曾在 177 城缺席 "dongjing" 无匹配）。键=城市名（与
 # core.citydata.CITY_NPY 同 convention，重名城市共条）；初字母表
 # INTL_CITY_PY 由全拼派生（CITY_PY 首字母同律），消费端 webui 配置
 # 载荷两表合并下发
@@ -832,7 +827,6 @@ INTL_CITY_PY.update({k: v[0].upper() for k, v in
                       }.items()})
 
 
-# R55c NPY 键名修正+全量补齐（r55b 块 NPY 键曾误用码；键=携程官方名）
 INTL_CITY_NPY.update({
     "中国台中": "taizhong",
     "中国台北": "taibei",
@@ -973,5 +967,4 @@ INTL_CITY_NPY.update({"沙姆沙伊赫湾": "shamushaihewan", "甲米镇": "jiam
 INTL_CITY_PY.update({"沙": "S", "甲": "J", "突": "T"})
 
 # R55c 全量 PY 重建（不变式 PY[n]==NPY[n][0].upper() 由构造保证——
-# 散点 update 曾留 TNN:Z 陈值，invariant 钉实锤）
 INTL_CITY_PY.update({k: v[0].upper() for k, v in INTL_CITY_NPY.items()})

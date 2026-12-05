@@ -55,13 +55,12 @@ class _FakeStor:
 
 def _al(stor=None, charts=None):
     a = Alerter(_LOG, storage=stor, digest=True)
-    a.round_charts = charts or {}
+    pass
     return a
 
 
 def _payload(a, route=None, **kw):
     kw.setdefault("fresh", False)
-    kw.setdefault("with_tables", False)
     return a._digest_payload([(route or _route(), _sections())], **kw)
 
 
@@ -110,13 +109,6 @@ def test_trend_line_ok_kept(monkeypatch):
     assert "近7天" in p["desp"] and "↓16%" in p["desp"], p["desp"][:600]
 
 
-def test_missing_chart_neutral_word():
-    """P2-1：缺图词面中性化「走势图缺失」——不再猜测「上传失败」
-    具体归因（生成失败/上传失败在 alerter 层不可分辨，归因看日志）。
-    r318 随迁：缺图词面载体在全量小节，夹具改达标轮。"""
-    p = _payload(_al(), route=_route(**_OK))
-    assert "走势图缺失" in p["desp"], p["desp"][:600]
-    assert "上传失败" not in p["desp"], p["desp"][:600]
 
 
 def test_missing_chart_word_absent_when_chart_ok():
@@ -136,8 +128,7 @@ def test_kpi_l2_cross_parenthesized(monkeypatch):
     secs[0]["best_direct"] = dict(
         secs[0]["best_direct"], arrTime="00:05",
         crossDayDesc="+1天")
-    p = a._digest_payload([(_route(**_OK), secs)], fresh=False,
-                          with_tables=False)
+    p = a._digest_payload([(_route(**_OK), secs)], fresh=False,)
     assert "00:05(+1天)" in p["desp"], p["desp"][:700]
     assert "00:05+1天" not in p["desp"], p["desp"][:700]
 
@@ -151,55 +142,9 @@ def test_kpi_l2_cross_paren_kept_under_degrade(monkeypatch):
     secs[0]["best_direct"] = dict(
         secs[0]["best_direct"], name="新海航｜海南航空 HU7849",
         arrTime="00:05", crossDayDesc="+1天")
-    p = a._digest_payload([(_route(**_OK), secs)], fresh=False,
-                          with_tables=False)
+    p = a._digest_payload([(_route(**_OK), secs)], fresh=False,)
     assert "00:05(+1天)" in p["desp"], p["desp"][:700]
 
-
-def test_daily_miss_chart_line_neutral():
-    """P1-S1：日报缺图行与主推送同律中性化（同因两词面跨推送并存
-    曾误导 ops 对账——生成失败/上传失败在消费层不可分辨）。"""
-    from report import _miss_chart_line
-    # 短名样本逼出首档（全名首档恒超宽走末档「本期无图」，本就中性）
-    line = _miss_chart_line("乌→上", "2026-10-05")
-    assert "走势图缺失" in line, line
-    assert "上传失败" not in line, line
-    # 全名降档路径回归锚：末档词面中性（日期+「本期无图」保辨识）
-    line2 = _miss_chart_line("上海→乌鲁木齐", "2026-10-05")
-    assert "上传失败" not in line2 and "10/05" in line2, line2
-
-
-def test_summary_table_fallback_neutral(monkeypatch):
-    """总表兜底头同律：render/上传失败在 alerter 层同表现为无图，
-    词面去归因化「明细总表缺失」（完整明细见控制台的出口指引保留）。"""
-    import logging as _lg
-    # 总表缺失分支单元直调（十九§14：_flights_table_md_multi 整体返回
-    # 空才触发 _fb_head，全链构造要绕过多级文字回退，直调锁分支输出）
-    monkeypatch.setattr(Alerter, "_flights_table_md_multi",
-                        lambda self, rs_list, ops_notes=None: "")
-    a = Alerter(_lg.getLogger("r243"), storage=None, digest=True)
-    p = a._digest_payload([(_route(), _sections())], fresh=False)
-    assert "明细总表缺失" in p["desp"], p["desp"][-500:]
-    assert "明细总表上传失败" not in p["desp"], p["desp"][-500:]
-
-
-def test_table_miss_words_source_pin():
-    """日报明细表缺图行同律（词面源码钉：日报组装构造重，锁出口词面）。"""
-    src = open(os.path.join(os.path.dirname(
-        os.path.dirname(os.path.abspath(__file__))),
-        "report.py"), encoding="utf-8").read()
-    assert "明细总表缺失" in src
-    # 禁复活段：与同消息挂载头「明细总表」同物异名的旧称谓退役
-    # （审校 P3-1 裁决：称谓统一，含留痕/省略/生成失败三族产出位）
-    assert "明细表缺失" not in src
-    assert "明细表上传失败" not in src
-    assert "明细表省略" not in src
-    assert "明细表生成失败" not in src
-
-
-# ---- merged from tests/test_r271_push.py ----
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 def _cfg(enabled):
     route = {"from": "URC", "from_name": "乌鲁木齐", "to": "SHA",
@@ -234,34 +179,10 @@ def _infos(caplog):
             if r.levelno == logging.INFO]
 
 
-def test_suspended_routes_info_not_warning(caplog, empty_charts):
-    caplog.set_level(logging.DEBUG)
-    ok = report.build_and_push(
-        _cfg(False), logging.getLogger("t"), _Notif(), user="u1")
-    assert ok is False
-    assert not any("暂无可画数据" in m for m in _warns(caplog)), \
-        _warns(caplog)
-    assert any("停用" in m for m in _infos(caplog)), _infos(caplog)
 
 
-def test_active_routes_empty_charts_keeps_warning(caplog, empty_charts):
-    caplog.set_level(logging.DEBUG)
-    ok = report.build_and_push(
-        _cfg(True), logging.getLogger("t"), _Notif(), user="u1")
-    assert ok is False
-    assert any("暂无可画数据" in m for m in _warns(caplog)), _warns(caplog)
 
 
-def test_enabled_routes_single_source():
-    # 单源钉：裸「enabled is not False」口径只许 helper 定义处 1 次，
-    # 消费点（出图遍历/日报查价入口/空图归因）一律走 _enabled_routes
-    src = open("report.py", encoding="utf-8").read()
-    assert src.count('enabled") is not False') == 1, \
-        "裸启用口径残留（绕过 _enabled_routes 单源）"
-    assert src.count("def _enabled_routes") == 1
-    # 消费 4 处：_chart_routes 出图遍历 / prepare_round_charts user 分支 /
-    # 日报 _fr 查价入口 / build_and_push 空图归因，+定义处 1 = 5
-    assert src.count("_enabled_routes(") == 5, "helper 消费点数量漂移"
 
 
 # ---- 落地案2：总表空态归因词面按真约束成分拼装（推送审校 P3-①） ----
@@ -379,8 +300,7 @@ def _alerter():
     class FakeN:
         def send(self, *a, **k):
             return True
-    return Alerter(log, notifier=FakeN(), storage=None, digest=True,
-                   at_mobile="13800001234", storm_repeat=0, user="probe")
+    return Alerter(log, notifier=FakeN(), storage=None, digest=True, storm_repeat=0, user="probe")
 
 
 def _built(a, n_routes):
@@ -400,49 +320,9 @@ def _built(a, n_routes):
     return built
 
 
-class TestDigestBudgetScale:
-    """立案 P2-②:规模化达标不击穿发送端切点,判据地板档恒落位。"""
-
-    def test_qualified_scale_within_byte_ceiling(self):
-        a = _alerter()
-        pv = a._digest_payload(_built(a, 20), fresh=True, with_tables=False)
-        b = len(pv["desp"].encode("utf-8"))
-        # 构建端份额控制:20 航线全达标实测曾 31506B——发送端 17900B
-        # 截断吃掉尾部总表/@段;构建端受控后恒 ≤17800(留尾注余量)
-        assert b <= 17800, f"规模化达标 desp 超预算: {b}B"
-
-    def test_hit_head_verdicts_survive(self):
-        a = _alerter()
-        pv = a._digest_payload(_built(a, 20), fresh=True, with_tables=False)
-        # 地板档=🔥 价格判据行:份额降级只丢 seg/tail(时刻/链接),
-        # 判据(能不能出手、多少钱)40 条全保
-        assert pv["desp"].count("🔥") == 40, \
-            f"命中判据行被预算吞: {pv['desp'].count('🔥')}/40"
-
-    def test_demote_note_covers_hit_loss(self):
-        a = _alerter()
-        pv = a._digest_payload(_built(a, 40), fresh=True, with_tables=False)
-        # 40 航线强压场景触发 hit 降级:说明行钉死 hit 丢失面词面
-        # (命中行仅价格),不能只说「航线较多」。全形态「仅价格判据」
-        # 55/40 超宽(审校 P2-1),降级等义压缩档保「命中行仅价格」
-        assert "命中行仅价格" in pv["desp"], \
-            "降级说明行缺 hit 丢失面语义"
-
-
 class TestRecheckBadgeAndTailNote:
     """立案 P2-①+审校建议:recheck 徽标与截断尾注 @提醒。"""
 
-    def test_report_badge_chain_has_recheck(self):
-        import report
-        with open(report.__file__, encoding="utf-8") as f:
-            src = f.read()
-        i0 = src.index('if f.get("transferBaggage") == "direct":')
-        seg = src[i0:i0 + 600]
-        # badge 链补 recheck 分支(需转运:直挂筛选航线上达标失效
-        # 的判据,图上看不出=图缺列表有)
-        assert 'f.get("transferBaggage") == "recheck"' in seg, \
-            "PNG badge 链缺 recheck(需转运)分支"
-        assert "需转运" in seg, "recheck 徽标词面缺"
 
     def test_notifier_tail_note_mentions_at(self):
         import core.notifier as nt

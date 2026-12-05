@@ -37,19 +37,3 @@ def test_callers_pass_ms():
     m = _src("main.py")
     assert m.count('ms=int(rec.get("ms") or 0)') >= 1
     assert m.count('ms=int(_rec.get("ms") or 0)') >= 1
-
-
-def test_path_note_fallback_and_start_marker():
-    b = _src("crawlers/base.py")
-    assert "_ms_fallback" in b or "耗时兜底" in b, "缺兜底逻辑"
-    i = b.index("def path_reset")
-    assert "_ms_prev" in b[i:i + 600], "path_reset 必须打起点，否则首条记账为 0"
-
-
-def test_docstring_separates_from_cross_channel_trap():
-    """注释里必须写清：同实例内部的间隔 **不等于** 今天踩过的"跨渠道时间差"。"""
-    b = _src("crawlers/base.py")
-    i = b.index("def path_note")          # 锚在 path_note 里，别命中 path_reset 的注释
-    seg = b[i:i + 2600]
-    assert "耗时兜底" in seg, "path_note 里应有耗时兜底"
-    assert "跨渠道" in seg or "别的通路" in seg, "要把陷阱写清楚，避免后人重犯"

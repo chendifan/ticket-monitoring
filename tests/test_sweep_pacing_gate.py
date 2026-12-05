@@ -27,7 +27,7 @@ def _job(tmp_path, schedule):
     rt = {"users": [], "alerters": [], "cfg": cfg}
     st = _Storage(str(tmp_path / "prices.db"))
     job = M.make_sweep_job(cfg, rt, logging.getLogger("pacing-wire"),
-                           st, lambda *a, **k: {})
+                           st)
     return job, rt, st
 
 
@@ -141,7 +141,7 @@ def test_second_round_is_skipped_by_ttl(tmp_path, monkeypatch):
     store = _Store(str(tmp_path / "prices.db"))
     rt = {"users": M.build_users(cfg), "alerters": [_Alerter()], "cfg": cfg}
     job = M.make_sweep_job(cfg, rt, logging.getLogger("pacing-wire"),
-                           store, lambda *a, **k: {})
+                           store)
     job()
     assert _FakeCrawler.calls == 1, "首轮无基线必须真抓"
     assert len(store.saved) == 1
@@ -229,7 +229,7 @@ def test_channel_alert_fires_after_three_zero_rounds(tmp_path, monkeypatch):
     rt = {"users": M.build_users(cfg), "alerters": [alerter], "cfg": cfg}
     st = _Store2(str(tmp_path / "prices.db"))
     job = M.make_sweep_job(cfg, rt, logging.getLogger("alert-wire"),
-                           st, lambda *a, **k: {})
+                           st)
     job()
     assert rt["zero_streak"]["qunar"]["n"] == 1
     assert not notifier.sent, "第一轮零数据不该发（还没到阈值）"
@@ -279,8 +279,7 @@ def test_probe_channel_reports_rows_path_and_cookies(tmp_path, monkeypatch):
                                   "alert_direct": 2500}]}]}
     rt = {"users": M.build_users(cfg), "alerters": [], "cfg": cfg}
     st = _Store2(str(tmp_path / "prices.db"))
-    M.make_sweep_job(cfg, rt, logging.getLogger("probe-wire"), st,
-                     lambda *a, **k: {})
+    M.make_sweep_job(cfg, rt, logging.getLogger("probe-wire"), st)
     out = rt["probe_channel"]("qunar")
     assert out["ok"] is True
     assert out["rows"] == 1
@@ -308,7 +307,7 @@ def test_probe_channel_scope_selects_domestic_route(tmp_path, monkeypatch):
                       ]}]}
     rt = {"users": M.build_users(cfg), "alerters": [], "cfg": cfg}
     M.make_sweep_job(cfg, rt, logging.getLogger("probe-scope"),
-                     _Store2(str(tmp_path / "p.db")), lambda *a, **k: {})
+                     _Store2(str(tmp_path / "p.db")))
     out = rt["probe_channel"]("qunar", scope="dom")
     assert out["ok"] is True and out["scope"] == "dom"
     assert out["query"][:2] == ["SHA", "PEK"]
@@ -319,7 +318,7 @@ def test_probe_channel_scope_selects_domestic_route(tmp_path, monkeypatch):
          "to_name": "北京", "dates": ["2027-06-02"], "alert_direct": 900}])]
     rt2 = {"users": M.build_users(cfg2), "alerters": [], "cfg": cfg2}
     M.make_sweep_job(cfg2, rt2, logging.getLogger("probe-scope2"),
-                     _Store2(str(tmp_path / "p2.db")), lambda *a, **k: {})
+                     _Store2(str(tmp_path / "p2.db")))
     bad = rt2["probe_channel"]("qunar", scope="intl")
     assert bad["ok"] is False and "没有国际航线" in bad["err"]
 
@@ -338,7 +337,7 @@ def test_probe_channel_without_routes_uses_today_fallback(tmp_path, monkeypatch)
                       "schedule": {}, "routes": []}]}
     rt = {"users": M.build_users(cfg), "alerters": [], "cfg": cfg}
     M.make_sweep_job(cfg, rt, logging.getLogger("probe-noroute"),
-                     _Store2(str(tmp_path / "nr.db")), lambda *a, **k: {})
+                     _Store2(str(tmp_path / "nr.db")))
     out = rt["probe_channel"]("qunar")
     assert out["ok"] is True, out
     assert out["query"][:2] == ["SHA", "NRT"]
@@ -356,7 +355,7 @@ def test_probe_channel_rejects_concurrent(tmp_path, monkeypatch):
                                   "alert_direct": 2500}]}]}
     rt = {"users": M.build_users(cfg), "alerters": [], "cfg": cfg}
     M.make_sweep_job(cfg, rt, logging.getLogger("probe-wire2"),
-                     _Store2(str(tmp_path / "p.db")), lambda *a, **k: {})
+                     _Store2(str(tmp_path / "p.db")))
     assert rt["probe_channel"]("qunar")["ok"] is True     # 第一次成功
     assert rt["probe_channel"]("qunar")["ok"] is True     # 串行，不互斥
 
@@ -400,8 +399,7 @@ def test_old_round_worker_does_not_mutate_new_round_state(tmp_path,
            "crawler": {}, "output": {}, "web": {}}
     rt = {"users": M.build_users(cfg), "alerters": [], "cfg": cfg}
     job = M.make_sweep_job(cfg, rt, logging.getLogger("gen-wire"),
-                           _Store2(str(tmp_path / "p.db")),
-                           lambda *a, **k: {})
+                           _Store2(str(tmp_path / "p.db")))
     pac = rt["pacing"]
     pac.reset = lambda p: calls.append(("reset", p))
     pac.note_fetch = lambda *a, **k: calls.append(("note", a))

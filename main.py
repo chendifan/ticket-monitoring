@@ -8,7 +8,7 @@
 
 多租户模型：采集与告警正交——
   采集层按 (航线, 日期) 去重共享（多人盯同航线只采一份），
-  告警层按用户分发（各自的阈值 / 钉钉群 / @手机号）。
+  告警层按用户分发（各自的阈值 / 推送通道）。
   去哪儿接口有 ~5 分钟全局限流（与航线无关），查询间错峰。
 """
 import argparse
@@ -35,7 +35,6 @@ from core.notifier import build_notifier
 from crawlers import REGISTRY
 from crawlers.base import channel_slot
 
-# r1222/r1223（重放）：空订阅=不采；调度状态模块级（首轮扫描早于 main() 赋值）
 _SCHED_STATE = {"interval_minutes": 30, "jitter_minutes": 0,
                 "backoff_minutes": 0}
 
@@ -50,9 +49,9 @@ def _start_heartbeat(logger=None):
     """
     try:
         import json as _json
-        import os as _os
         import threading as _th
         import time as _t
+        import os as _os
 
         root = _os.path.dirname(_os.path.abspath(__file__))
         path = _os.path.join(root, "data", ".heartbeat")
@@ -67,7 +66,7 @@ def _start_heartbeat(logger=None):
                                     "ts": int(_t.time()),
                                     "at": _t.strftime("%Y-%m-%d %H:%M:%S")},
                                    f)
-                    _os.replace(tmp, path)   # 原子替换：读到半个文件=误判
+                    _os.replace(tmp, path)
                 except Exception:
                     pass
                 _t.sleep(30)
@@ -139,106 +138,20 @@ def _sent_hit_text(plat: str, k: str, hit: int, n: int) -> str:
             f"键名失效，决策信息在静默丢失）")
 
 
-def _app_horizon_days(cfg: dict, plat: str, default: int = 62) -> int:
-    """该 App 渠道的日期视野（天）。配置优先，与 crawlers/app_base 同口径。"""
-    try:
-        c = (cfg or {}).get("crawler") or {}
-        by = c.get("app_date_horizon_days_map") or {}
-        raw = by.get(plat) if isinstance(by, dict) else None
-        if raw is None:
-            raw = c.get("app_date_horizon_days")
-        if raw is not None:
-            v = int(raw)
-            # 与 crawlers/app_base._horizon_days 同一夹取区间：越界视为
-            # 无效配置、回落默认，别让主扫描按 5 天把 App 渠道全滤掉
-            if 7 <= v <= 400:
-                return v
-    except Exception:
-        pass
-    return int(default or 62)
 
 
-def _drop_far_app_channels(plats, date_str, cfg, horizon_of=None,
-                           ret_dates=None):
-    """r1810：把「日期超出 App 视野」的 App 渠道从本查询剔除。
-
-    为什么在规划阶段做：App 渠道一次启动十几秒，到地方才判 `unsupported`——
-    实测智行 24h 有 27 次这种白跑（账本里是 `app-date unsupported`）。
-    `unsupported` 本身是能力边界、不该算失败，但**代价不该付**。
-
-    `ret_dates` 是同一条往返查询的返程日：任一腿超出视野都算超视野——
-    App 的往返日历同样滚不到远期，派出去只会白烧一次设备。
-
-    返回 (保留集合, 被剔除的 [(plat, 视野天数)])。
-    """
-    from datetime import date as _d, timedelta as _td
-    kept, dropped = set(plats or ()), []
-    try:
-        day = _d.fromisoformat(str(date_str))
-    except (TypeError, ValueError):
-        return kept, dropped
-    days = [day]
-    for s in (ret_dates or []):
-        try:
-            days.append(_d.fromisoformat(str(s)))
-        except (TypeError, ValueError):
-            continue
-    hz_of = horizon_of or (lambda p: _app_horizon_days(cfg, p))
-    for p in sorted(kept):
-        if not str(p).startswith("app_"):
-            continue
-        try:
-            hz = int(hz_of(p) or 0)
-        except Exception:
-            hz = 0
-        if hz <= 0:
-            continue
-        end = _d.today() + _td(days=hz)
-        if any(x > end for x in days):
-            kept.discard(p)
-            dropped.append((p, hz))
-    return kept, dropped
 
 
-def _drop_far_app_crawlers(crawlers, date_str, cfg):
-    """把超视野的 App 实例从「特价核实」这类直调批次里剔掉。
-
-    这些入口不走主扫描的派发过滤，但同样是「派了也注定零行」；判据
-    复用 `_drop_far_app_channels`，避免各写一遍。
-    """
-    names = [str(getattr(c, "name", "") or "") for c in (crawlers or [])]
-    kept_names, dropped = _drop_far_app_channels(names, date_str, cfg)
-    return ([c for c in (crawlers or [])
-             if str(getattr(c, "name", "") or "") in kept_names], dropped)
 
 
-def _app_in_view(plat, date_str, cfg) -> bool:
-    """单渠道版视野判断（直调入口复用，如补采）。"""
-    kept, _ = _drop_far_app_channels({plat}, date_str, cfg)
-    return plat in kept
 
 
 def _pick_probe_date(dates, plat, cfg):
-    """自检该用哪一天：浏览器渠道取第一个（原口径）；App 渠道取第一个
-    在视野内的——自检验的是链路，拿超视野日期去问必然 0 条，会把能力
-    边界误报成渠道故障。没有可采日期时返回 None。"""
+    """自检该用哪一天：取第一个可采日期；没有可采日期返回空串。"""
     ds = [str(x) for x in (dates or []) if str(x or "").strip()]
     if not ds:
         return ""
-    if not str(plat).startswith("app_"):
-        return ds[0]
-    from datetime import date as _d, timedelta as _td
-    end = _d.today() + _td(days=_app_horizon_days(cfg or {}, plat))
-    parsed = 0
-    for s in ds:
-        try:
-            dd = _d.fromisoformat(s)
-        except (TypeError, ValueError):
-            continue
-        parsed += 1
-        if dd <= end:
-            return s
-    return None if parsed else ds[0]
+    return ds[0]
 
 
 def build_routes(routes_cfg: list) -> list:
@@ -277,7 +190,6 @@ def build_routes(routes_cfg: list) -> list:
             alert_direct=float(r.get("alert_direct", 0) or 0),
             alert_transfer=_tr,
             transfer_arrival_max=str(r.get("transfer_arrival_max", "02:00")),
-            # 中转衔接下限与行李直挂必须传入 Route——漏传曾使主链路
             # （达标推送/总表/概览）的这两项配置整体失效（默认 0/""），
             # 而日报 dict 路径却生效，同一配置两条口径「时好时坏」
             transfer_layover_min=int(r.get("transfer_layover_min", 0) or 0),
@@ -292,16 +204,13 @@ def build_routes(routes_cfg: list) -> list:
                    else []))),
             dep_time_min=str(r.get("dep_time_min", "") or ""),
             dep_time_max=str(r.get("dep_time_max", "") or ""),
-            # r341 四门：价格上限/排除跨天/到达时段窗（模型+alerter
             # 同批；漏传=配置键整体失效的重演防线，同 transfer 门判例）
             price_max=float(r.get("price_max", 0) or 0),
             no_cross=bool(r.get("no_cross", False)),
             arr_time_min=str(r.get("arr_time_min", "") or ""),
             arr_time_max=str(r.get("arr_time_max", "") or ""),
-            # r339j 五门：最长飞行总时长小时（0=不限；漏传=配置键整体
             # 失效的重演防线，同 transfer 门判例）
             max_duration_h=float(r.get("max_duration_h", 0) or 0),
-            # r342 三门：最长中转衔接/排除经停/排除共享（漏传=配置键
             # 整体失效，同 transfer 门判例）
             transfer_layover_max=int(
                 r.get("transfer_layover_max", 0) or 0),
@@ -413,7 +322,6 @@ def build_users(cfg: dict) -> list:
             if k in cfg}}]
     users = []
     for i, u in enumerate(raw_users):
-        # 特价订阅可独立于航线存在（r319）：只订特价的用户同样入运行时
         if not u.get("routes") and not u.get("specials") \
                 and not u.get("special_radar"):
             continue
@@ -422,7 +330,6 @@ def build_users(cfg: dict) -> list:
             "routes": build_routes(u.get("routes")),
             "specials": u.get("specials") or [],
             "special_radar": u.get("special_radar") or {},
-            # r1222：显式空列表 = 一条渠道都不采
             "platforms": _user_platforms(u, cfg),
             "notifier": u.get("notifier") or {},
             "schedule": u.get("schedule") or cfg.get("schedule") or {},
@@ -499,7 +406,6 @@ _SENT_LAST = {}
 _SENT_CNT = {}
 # 窗粒度供给基线：(platform, field, from, to, date) → 末次供给日。
 # 该航线窗任一轮某字段分子 >0 即「该渠道在该窗供给过此字段」——
-# 告警只对「曾见过真值后归零」触发；窗口诞生起恒零是渠道×窗的
 # never-supplied 特征（SHA↔HAK 2027 四窗实证：URC 时代 100% 全勤、
 # 换窗后恒零、起燃日=窗诞日），观测面由 conn 壳连续性哨与 dump
 # 调研兜底，字段哨不再为其燃警。持久化见 _sent_load/_sent_save。
@@ -517,10 +423,8 @@ _ZERO_STREAK = {}
 # 薄样本在场即合计非零、整哨静默（tuniu 179991 期间 1/4 查询在场
 # 实录）。与 zrow 互斥分工：全断归 zrow，部分断归本哨。
 _QSUP_STREAK = {}
-# 域级全断连续计数与供给基线（r333）：qsup 的 sup=0 域原让渡 zrow，
 # 而 zrow 输入=平台合计——「部分域全断」形态（tuniu dom 断供 intl
 # 出数，dom 断供 5 天零告警实录）对双哨同时失明。streak 键
-# (plat, dom)；基线 _DOMZERO_SEEN 记「本进程曾见该域 sup>0」（窗口
 # 诞生起恒零=tongcheng intl 结构零载体，静默防误报）。基线进程内：
 # 重启丢失语义与 zrow streak 一致（重启时已在断供中的域静默至恢复
 # 再断，运行期新断供主场景全覆盖）。与 zrow 互斥分工不变：全平台
@@ -532,12 +436,6 @@ _DOMZERO_SEEN = {}
 # 连续天数计数恒 0（「连续 3 天降 INFO」从未触发）
 _SENT_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "data", "sentinel_state.json")
-# 冻结态（PyInstaller）下 __file__ 在 _internal 里，直接用会把数据
-# 写进程序内部目录（用户看不到、升级就丢）。统一走 core.paths。
-_REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
-if getattr(sys, "frozen", False):
-    from core.paths import app_root as _app_root
-    _REPO_ROOT = _app_root()
 
 
 def _open_console(url: str, logger=None) -> bool:
@@ -641,8 +539,7 @@ def _fail_evidence(paths):
       熔断跳过）。这是 r1063 T8/T9 之后最常见的「非失败」证据：策略里停用
       一条通路就记一条 `paced`，若把它当失败交上去，一条被停用的通路就能
       把**整家渠道**熔断——正是链路闸门要挡的连坐。
-    * `unsupported` —— **能力边界**（App 渠道的日期视野 `reject_far_dates`
-      / 本渠道不支持的通路）。它不是对方拒绝，重试一万次也不会变好，
+    * `unsupported` —— **能力边界**（本渠道不支持的通路）。它不是对方拒绝，重试一万次也不会变好，
       拿它当证据只会把「渠道查不了这个日期」升级成「这家渠道坏了」。
 
     比较前先 `strip().lower()`：`path_note()` 只收 `PATH_STATUS` 里的字面量，
@@ -695,16 +592,12 @@ def _round_non_attempt(paths) -> bool:
     """这一轮**根本没打站点**吗（能力边界 / 我方让位 / 纯基础设施步骤）？
 
     判据复用 `core.yield_stats.is_non_attempt()`——账本侧早就按这个口径把
-    这类轮次排除出成功率分母了，主扫描侧此前**没接**：于是 App 渠道因为
-    「日期超出 62 天视野」每轮记一条 `unsupported`，被当成一次断供。
-
-    后果是连续 N 轮就推「[渠道告警] 携程 App 连续 34 轮无数据」，正文还
-    写着「可能原因：验证码/限流、会话失效、页面改版」，把排查引向完全
-    错误的方向；而只要航线日期在视野之外，这个告警**必然复现且永不恢复**
-    （2026-11-25 实录：6 条航线全在 2027-02，App 视野最远 2027-01-26）。
+    这类轮次排除出成功率分母了，主扫描侧此前**没接**：一条本来做不到的通路
+    会被当成一次断供，连续 N 轮就推「[渠道告警] 连续 34 轮无数据」，把排查
+    引向错误的方向。
 
     为什么要有这个函数：`_timed_fetch` 的返回元信息、渠道告警计数、健康
-    分母、失败换道四处都要同一个结论，各写一遍必然漂移。
+    分母三处都要同一个结论，各写一遍必然漂移。
     """
     try:
         from core.yield_stats import is_non_attempt
@@ -728,6 +621,8 @@ def _dim_of_query(ret_dates):
     rds = [x for x in (ret_dates or []) if str(x or "").strip()]
     return "round_trip" if rds else "detail"
 
+
+_REPO_ROOT = Path(__file__).resolve().parent
 
 _STORAGE_STATE = os.path.join(_REPO_ROOT, "data", ".storage_paths.json")
 
@@ -835,7 +730,6 @@ def _sent_load():
     家族（supplied| 前缀，键含窗四元组）与 zdom 域供给基线
     （domzero| 前缀，键=(plat,dom)）同文件分族回读。"""
     import json as _json
-    import os as _os
     try:
         with open(_sent_state_path(), encoding="utf-8") as f:
             for k, v in _json.load(f).items():
@@ -926,7 +820,6 @@ def _sent_backfill_domzero(db_path):
 
 
 # 桶键 → extra 行键映射（基线回填的宽松判据）：与 _field_sentinel
-# buckets 的分子读取同源但只判「行内曾出现该键的非空形态」——宽松门
 # 只会多补不漏补（占位值族多补的代价=断链恢复时多一次人工核对；
 # term/apt 族并集键任一行键非空即算，与桶分子口径一致）
 _SUP_ROWKEY = {
@@ -1068,9 +961,9 @@ _LOGIN_ALERT_STREAK = {}   # plat -> 连续在燃轮数（内存态：重启复�
 
 
 def _channel_login_alert_sentinel(user_notifiers, logger):
-    """渠道会话失效钉钉告警哨（r338 用户提案「渠道问题应告警出来方便
+    """渠道会话失效消费端告警哨（r338 用户提案「渠道问题应告警出来方便
     干预」）：login_suspect（类级失效证据，采集现场产生点捕获）连续
-    ≥2 轮在燃 → 推钉钉，让人及时到配置页重登。
+    ≥2 轮在燃 → 推消费端，让人及时到配置页重登。
 
     背景实录：qunar 会话失效后「三路径空结果」WARNING 只刷日志数小时
     ——日志用户不看、达标推送无达标不发生、UI stale 又被日历价清洗
@@ -1108,8 +1001,7 @@ def _channel_login_alert_sentinel(user_notifiers, logger):
             _SENT_CNT[key] = cnt
             _SENT_LAST[key] = today
             _sent_save()
-            # 段落律 \n\n（钉钉 PC 不认单 \n），每段 ≤40 半角——行宽
-            # 守卫钉在 tests/test_r340_push.py（手拼行直发 112 半角教训）
+            # 段落律 \n\n（消费端不认单 \n），每段 ≤40 半角——行宽
             msg = "\n\n".join((
                 f"⚠ 渠道 {plat} 会话可能已失效",
                 f"连续 {streak} 轮被服务端按未登录处理",
@@ -1186,13 +1078,11 @@ def _channel_partial_sentinel(qry_sup, logger):
             if sup >= tot:
                 # 满勤：部分断供与域级全断的「连续」一并清零（恢复
                 # 即归零；部分断供被满勤打断后须重新累计），并记域
-                # 供给基线（域级全断哨的「曾供给」判据）
                 _QSUP_STREAK[(plat, dom)] = 0
                 _DOMZERO_STREAK[(plat, dom)] = 0
                 _DOMZERO_SEEN[(plat, dom)] = True
                 continue
             if sup <= 0:
-                # 域级全断（r333 根治）：原无条件让渡 zrow——但 zrow
                 # 输入=平台合计行数，「部分域全断」形态（tuniu dom
                 # 断供 intl 出数，dom 断供 5 天零告警实录）对双哨
                 # 同时失明。改有条件评估，两道门防误报：①防双响门
@@ -1230,7 +1120,6 @@ def _channel_partial_sentinel(qry_sup, logger):
                 else:
                     logger.warning("[解析哨兵] %s", zmsg)
                 continue
-            # 0 < sup < tot：薄样本也算「曾供给」（部分断供期间渠道
             # 仍活着，随后整域断供须能过基线门被评估）；有记录轮打断
             # 域级全断的「连续」累计（拍手形态 零→1/4→零 不得产出
             # 「连续 2 轮零记录」假词面——词面须与事实一致）
@@ -1298,7 +1187,6 @@ def _stable_pool(rows: list) -> list:
 # 余量 >5×。超时只放行栅栏，不杀已泊车线程（线程随 shutdown(wait=False)
 # 滞留，渠道自身无超时调用点另有 AbortSignal 治本）。
 # 路由级栅栏超时的**兜底**（秒）。真正的值走参数层 `budget.route_s`
-# （cfg `crawler.route_timeout_s`，默认 300）——写死的 900s 曾让一次挂死
 # 白等 15 分钟（实测有一轮 1017.9s），而单渠道耗时最大只有 165s。
 _ROUTE_FUT_TIMEOUT = 300
 
@@ -1503,7 +1391,6 @@ def _field_sentinel(all_prices, logger):
         # tongcheng|leftTickets（余1张 2/48 行稀缺事件型）、ctrip|
         # transferService（nt=103 联程明细 2/260，G5 产品行未在轮即无
         # 行）、qunar|transferService·labelNote（PC 软拒期恒 0 产出，
-        # 复活预案搭车——同 qunar|psize 曾入死键表逻辑，PC 复活时随
         # prate/plane 一并评估移入观测）、fliggy|transTerminal（N=1 定
         # 证不足先观测 dump，不入桶）
     }
@@ -1558,7 +1445,6 @@ def _field_sentinel(all_prices, logger):
             # 行群分流（直飞行群观测的分子分母口径）：中转行是两段
             # 拼接的组合体，单件行属性（舱位/餐食/准点率/机型）无单一
             # 真值可填——渠道以 0 占位被读层挡、段级伪语义已撤，混入
-            # 全行分母曾让降级轮（直飞 2 行满勤 2/2）被 20 条中转行
             # 稀释成 2/22<10% 六键齐鸣假火。分子分母同口径只数直飞行。
             _is_trans = bool(str(f.get("transCity") or "").strip())
             if not _is_trans:
@@ -1582,7 +1468,6 @@ def _field_sentinel(all_prices, logger):
                 if isinstance(f.get("bridgeRate"), int):
                     b["bridge"] += 1
             # 新决策字段命中率：物理属性跨渠道应有值，
-            # 键名失效=静默死亡（tx→td 事故模式）
             if str(f.get("shareCarrier") or "").strip():
                 b["share"] += 1
             if str(f.get("fewTicket") or "").strip():
@@ -1591,7 +1476,6 @@ def _field_sentinel(all_prices, logger):
                     or str(f.get("arrTerminal") or "").strip()):
                 b["term"] += 1
             # 扩容：中转增值服务（同程 stss）——键名失效静默死亡
-            # 同属 tx→td 事故模式
             if str(f.get("transferService") or "").strip():
                 b["svc"] += 1
             # 扩容：ctrip 余票数（int 协议，None=无值不落）、
@@ -1662,9 +1546,7 @@ def _field_sentinel(all_prices, logger):
                         str(f.get("arrDate") or ""))
                 iata_x.setdefault(_ifp, {}).setdefault(
                     p.platform, set()).add((_dc, _ac))
-        # 分池键含航线+日期、记当条记录行数：单平台键曾把
         # 大/小航线交错混池抬基线；且同平台多条记录时 b["n"] 是累计值，
-        # 逐条 append 曾让历史序列变成递增累加数列（中位数基线失真）。
         # getattr 防御：测试夹具用极简 SimpleNamespace 无航线属性
         _k = (p.platform, getattr(p, "from_city", ""),
               getattr(p, "to_city", ""), getattr(p, "depart_date", ""))
@@ -1684,7 +1566,6 @@ def _field_sentinel(all_prices, logger):
     today = _dt.date.today().isoformat()
     # 供给基线扫描：本轮窗内某字段分子 >0 即「该渠道在该窗供给过此
     # 字段」（分子为正本身就证明真值载体在场，无需等比率门槛）——
-    # 写入窗粒度基线；此后归零才构成「曾供给后断链」真警。分母键
     # 不入基线；bucket 键 stop_city 的告警键名是 stopcity（映射对齐）。
     # 新键落盘（重启不丢），既有键只刷新内存值。
     _BUCKET_WARN_KEY = {"stop_city": "stopcity"}
@@ -1719,7 +1600,6 @@ def _field_sentinel(all_prices, logger):
     def _warn(key, msg, *args):
         # 窗键控 + 窗粒度供给基线门（必须前置）：字段/行型哨的去重与
         # 连击键升到与供给基线同粒度 (plat,fld,fc,tc,date)——共享平键
-        # 的同日「今日已报」短路曾吞掉次窗断供首鸣（同渠道多窗断供
         # 只有首窗鸣实录），连日升级亦被跨窗共享摊薄。never-supplied
         # 特征静默：窗键下本窗留痕只能在供给后产生（供给门在留痕写点
         # 之前），无源窗键永无留痕可摘——旧共享键时代的摘除机械退役，
@@ -1762,7 +1642,6 @@ def _field_sentinel(all_prices, logger):
 
     for plat, b in buckets.items():
         # 门槛 50→20：tongcheng 48 行 / fliggy ~33 / tuniu ~26 量级的
-        # 小渠道当轮曾全部逃逸哨兵（tuniu 舱位解析死透数日无报警实锤）；
         # 20 行下 2/20=10% 即不触发，小样本偶发波动不会误报。
         # 再收 20→10：tuniu 现役 ~12 行仍处 10-19 行死区
         # （三条门槛全不命中=观测失明）；10 行下 0/10=0% 才触发，
@@ -1775,13 +1654,11 @@ def _field_sentinel(all_prices, logger):
                 if b[k] / b["n"] < 0.10:
                     # 词面经 %s 参数传入（_sent_hit_text 产物含裸 %，
                     # 直接拼 msg 会被 _warn 的 [连续%d日] 分支二次格式化
-                    # 触发 TypeError——消息整条丢失，Soldier P1-1）
                     _warn((plat, k), "%s",
                           _sent_hit_text(plat, k, b[k], b["n"]))
             # 直飞行群比率观测（单件行属性：cabin/meal/prate/plane/
             # psize/discount）：分母=直飞行数，门槛同步平移——样本
             # 不足的本轮不观测（行群观测的样本就是行群自身，全行
-            # 分母曾稀释出降级轮六键齐鸣假火）
             if b["direct_n"] >= 10:
                 for k in ("cabin", "meal", "prate", "plane", "psize",
                           "discount"):
@@ -1794,7 +1671,6 @@ def _field_sentinel(all_prices, logger):
             # 单件行属性四键（准点/取消/廊桥/机龄）分母随分子同步
             # 直飞行群：这四字段只挂直飞行（中转组合体结构性无源），
             # 直飞售罄清空的降级夜全行分母（n≥20 条中转行）撞分子
-            # 恒 0 曾齐鸣「键名失效」假火（dump 与 DB 双证解析链健康
             # 的轮被错误归因）——分母改 direct_n、门槛 10（同直飞行
             # 群比率观测族），直飞行群在场时键死照报、售罄夜静默。
             _DIRECT_ONLY = ("avgd", "cancel", "bridge", "page")
@@ -1812,7 +1688,6 @@ def _field_sentinel(all_prices, logger):
                     continue
                 # 恒 0 才算死：共享/余票/航站楼覆盖率随航线
                 # 波动（DB 实测 20-40%），比率阈值会误报——0 命中才是
-                # 键名失效信号（tx→td 事故形态），样本门槛防小样本
                 # （全行批 20/直飞行群批 10，与各自比率观测族对齐）
                 _donly = k in _DIRECT_ONLY
                 _denom = b["direct_n"] if _donly else b["n"]
@@ -1832,7 +1707,6 @@ def _field_sentinel(all_prices, logger):
                                   "page": "planeAge",
                                   "ccode": "cabinCode"}[k], _denom)
             # 分母=中转行：transferBaggage 只挂中转行，全行
-            # 分母曾让直飞占比高的渠道该指标数学上近乎恒真（温度计失真）。
             # 门槛 10=与全行哨对齐（小渠道逃逸判例 50→20→10 同族）：
             # 50 门槛下四渠道集体失明（fliggy 单轮中转行 max 16、
             # 14 天 1499 轮 ≥50 轮数=0；tongcheng ≥50 轮全停在量级
@@ -1848,7 +1722,6 @@ def _field_sentinel(all_prices, logger):
         # 中转面行型供给哨：直飞行群满量而中转零行——查询粒度合计
         # （zrow/qsup/rowfall）对「行型断供」失明（tongcheng conn 中转
         # 壳断供 10 天直飞 99.6% 满勤三面全静默实录）。供给基线门同
-        # 字段哨：该窗曾有中转行后归零才警，窗口诞生起无中转供给静默
         # （天然无中转航线，卅二§1 同律）
         if b["direct_n"] >= 20 and b["trans_n"] == 0 and (
                 (plat, "trans", _win[0], _win[1], _win[2])
@@ -1863,7 +1736,6 @@ def _field_sentinel(all_prices, logger):
                    "徽标无地点，停哪无从决策）",
                    plat, b["stop_city"], b["stop_n"])
         # 行数塌方按 (平台,航线,日期) 分池判：基线取同池近轮
-        # 中位数——单平台混池键曾让大/小航线交错抓取时基线失真
         for _hk, hist in _ROW_HIST.items():
             if _hk[0] != plat:
                 continue
@@ -1939,15 +1811,12 @@ def _field_sentinel(all_prices, logger):
                 _warn((pk, "rowlow"), "%s 行数 %d 连续低位（同查询其他渠道"
                        "中位 %d：渠道侧明细骤减或解析半瘫，基线低于塌方"
                        "门槛故单列观测）", pk, v1, oth[len(oth) // 2])
-    # 过期窗键留痕 sweep（r336 Soldier m3 卫生债随迁，_ROW_HIST 键
     # sweep 同族）：键内嵌出发日期早于今天的告警留痕永不再命中（窗
     # 已过期跳采），长跑月级缓慢泄漏。平键（行为型哨/zrow/qsup，无
-    # 日期维度）与 _SENT_SUPPLIED 供给基线（r334 案③持久化「曾供给」
     # 记忆，化石窗由「未过期窗」枚举语义处置）不在清理域。
     import datetime as _dt
     _today_s = _dt.date.today().isoformat()
     # 形态门：k[4] 须为 10 位日期串才参与过期比较——空串（夹具/异常
-    # 形态的无窗键）与短串不是日期，「空 < today」恒真曾误清同日
     # 已报留痕（全量红当场抓获）
     for _sk in [k for k in _SENT_LAST
                 if len(k) == 5 and len(k[4]) == 10 and k[4] < _today_s]:
@@ -1958,29 +1827,25 @@ def _field_sentinel(all_prices, logger):
 _sent_load()
 
 
-def make_sweep_job(cfg, rt, logger, storage, charts_fn):
+def make_sweep_job(cfg, rt, logger, storage):
     """构造一轮全量扫描：航线去重 → 逐查询错峰采集 → 分发给订阅用户。
 
     rt 为运行时容器（dict）：users/alerters/cfg 均可被 web 配置热重载替换，
     每轮扫描开始时取最新值。cfg 形参只是热重载前的初始快照——扫描期一律读
-    rt["cfg"]（reload_config 会同步更新），否则爬虫超时/错峰/日报时刻/图床
+    rt["cfg"]（reload_config 会同步更新），否则爬虫超时/错峰/日报时刻
     等配置在首次热重载后仍沿用启动快照。去哪儿接口 ~5 分钟全局限流（与航线
     无关），每个 (航线, 日期) 查询之间错峰等待。"""
     import threading
-    # 任务耗时登记表（r1063 T27）：`_timed_fetch` 在工作线程里 append，
     # 主线程在查询收尾时按查询键取走。`threading` 是本函数内导入的，
     # 所以锁也建在这里（模块级会 NameError）。
     _LAT_LOCK = threading.Lock()
     _LAT = []
-    # 各渠道「已上报过多少等待秒」（r1063 T30）：读增量，避免重复累加。
     _wait_seen = {}
     # 进程级互斥：启动首轮 / 定时调度 / 网页手动触发统一防并发
-    # （曾因"启动即扫 + /api/run"双跑导致每渠道抓两次、每消息推两条）
     _sweep_lock = threading.Lock()
     # 节流/熔断上下文（1–5 区）：与进程同寿命——熔断状态跨轮保留，
     # 热重载只换阈值不丢"这家现在不能碰"的既成事实
     rt["pacing"] = Pacing(cfg)
-    # 人工停手读点（r1063 T18）：`gate_path()` 用它在**链路**粒度拒绝某一条
     # 通路（渠道级停手的历史行为不变）。停手表是按 profile 落的——同一家渠道
     # 的 profile 由 `core.policy` 按注册表算，这里逐渠道读一次再查。
     try:
@@ -2022,10 +1887,8 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
     # 每轮每个渠道只预热一次（首页 cookie 拿到即可，多发无益）
     _warm_todo = set()
     _warm_lock = threading.Lock()
-    # 特价监控轮次计数（r319）：每 N 轮跑一次发现，节流语义见 special_due
     _special_round_no = [0]
 
-    # ---------- 特价监控（r319）：双源发现 → 跨渠道核实 → 推送 ----------
     def _specials_for_user(ui, u, watch, today):
         """单用户单轮：发现（途牛榜单+携程日历，纯 httpx 轻请求）→
         新低候选 → 现役爬虫跨渠道核实（以核实价为推送口径）→ 通知。
@@ -2056,7 +1919,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                     logger.info("[特价] tuniu 榜单候选 %d 条", len(got))
                 deals += got
         if SRC_CTRIP_BD in (watch.platforms or []):
-            # 特价搜索榜（r319f PC 变体）：一请求得全中国多目的地低价
             # （223 路线/446 价格点，出发地可控实证），补日历池外全网面
             _bd_end = (today + _dt.timedelta(days=min(watch.days, 30))
                        ).isoformat()
@@ -2069,7 +1931,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                     logger.info("[特价] ctrip 搜索榜候选 %d 条", len(got))
                 deals += got
         if SRC_FLIGGY in (watch.platforms or []):
-            # 飞猪 PC 榜（r319f）：免签名 GET JSONP，18 条/请求价格升序；
             # 窗实证 3/7 天形态，取 min(days,7) 与实证对齐
             payload = _special_net.fetch_fliggy_board(
                 watch.from_code, today.isoformat(),
@@ -2142,14 +2003,7 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
         verified = []
         for d in cands:
             prices = []
-            # 核实不走主扫描的派发过滤：超视野的 App 拉起来也注定零行，
-            # 白占设备；判据与规划阶段同一份（含返程为空时的单腿判断）。
-            _cs, _far_s = _drop_far_app_crawlers(
-                crawlers, d.date, rt.get("cfg") or cfg)
-            for _fp_s, _hz_s in _far_s:
-                logger.info("[特价] 核实跳过 %s：%s 超出 App 视野 %d 天",
-                            _fp_s, d.date, _hz_s)
-            for c in _cs:
+            for c in crawlers:
                 with channel_slot(c.name):
                     rows = c.safe_fetch(d.from_code, d.to_code,
                                         [d.date]) or []
@@ -2169,7 +2023,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
             verified.append((d, val))
         if not verified:
             return
-        # 核实留痕（r320）：控制台概览「特价雷达」卡数据源——核实通过
         # 即记，与推送正交（免打扰/无通道形态控制台仍可见）
         for d, val in verified:
             try:
@@ -2233,7 +2086,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
     session_root = _session_user_data((cfg.get("crawler") or {}))
     # 注进采集器的就是这一份绝对路径：界面侧（`webui._policy_engine`）解析
     # 出同一个目录才有意义——否则停手文件写在一个没人在读的地方
-    # （r1063 T10；口径本体在 `_session_user_data()`，不许在这里另算一遍）
     # 热改无头模式后清缓存，下轮按新配置重建浏览器实例
     def clear_crawlers(platform=None):
         with crawler_cache_lock:
@@ -2249,10 +2101,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                 _full = rt.get("cfg") or cfg
                 crawler_cfg = dict(_full.get("crawler", {}))
                 crawler_cfg["user_data_dir"] = session_root
-                # App 渠道读的是顶层 android: 段（不属于 crawler），
-                # 且要能区分「没配」与「配了但关闭」——所以整段落进去，
-                # 由 core.android.config.normalize 判 enabled。
-                crawler_cfg["android"] = _full.get("android") or {}
                 insts = []
                 for name in key:
                     cls = REGISTRY.get(name)
@@ -2261,7 +2109,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                 crawler_cache[key] = insts
             return crawler_cache[key]
 
-    # 干预闸门锁（r481）：三处「同渠道只允许一次」的占位都必须在锁内
     # 完成「判断 + 置位」，否则 ThreadingHTTPServer 的并发请求会让双方
     # 都通过判断（负控实测：插入让出点即开出两个验证窗）。
     _WARM_LOCK = threading.Lock()
@@ -2367,13 +2214,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
         got = []
         _tried = 0
         for _i, (fc, tc, d) in enumerate(qs):
-            # 超视野的键派出去也只会再记一条 `unsupported`：能力边界不是
-            # 失败，补采它没有意义（与主扫描同一份判据）。
-            if (str(platform).startswith("app_")
-                    and not _app_in_view(platform, d, rt.get("cfg") or cfg)):
-                logger.info("[补采] %s 跳过 %s：超出 App 视野（能力边界）",
-                            platform, d)
-                continue
             _tried += 1
             _attempt = "refill-%s-%d-%d" % (platform, int(time.time() * 1000),
                                             _i)
@@ -2442,7 +2282,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
         而且第二次的 done 事件无人触发，窗口只能靠 900s 超时收场。
         """
         _ving = rt.setdefault("verify_open", {})
-        # 原子性（r481）：判断与置位必须在同一把锁内。分两步做时，两个
         # 标签页同时点会让双方都通过判断——负控实测：在两者之间插入一个
         # 让出点即开出两个窗口，且第二个窗的 done 事件无人触发。
         with _VERIFY_LOCK:
@@ -2511,7 +2350,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                 # 立刻再撞一次——这是把"验证失败"伪装成"已修复"。
                 if not ok and rt.get("pacing") is not None:
                     try:
-                        # 证据与主扫描同一个筛选器（r1063 T10 复核）：这条
                         # 通路原来把 `c.paths` 的**全部**状态原样递上去，连
                         # `ok`/`calendar`/`empty` 都不滤，`note` 更只用旧三元组
                         # ——于是 `paced`（我方主动不发）的 `why` 会进 note，
@@ -2525,13 +2363,11 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                             retry_after=int(
                                 getattr(c, "retry_after_s", 0) or 0),
                             # 证据落在唯一一条通路上就按 `渠道|链路` 记账，
-                            # 别把「PC 被拦」记成整家（复核 2026-11-06 第 3 条）
                             path=_evidence_path(_fail_evidence(_pt)))
                         # 刻意**不**给 `dim`：这是一次「人工验证窗」的渠道级
                         # 探测（`_probe_channel` 顺着整条渠道打，手上的账行
                         # 跨维度），硬猜一个维度会把结论摊到某一条路上——
                         # 那是 §`_evidence_path` 里同一条理由。空串 = 渠道级
-                        # 结论，与 r1063 之前逐位相同。
                         if _kind:
                             rt["scene"].setdefault(platform, {})["retripped"] = {
                                 "kind": _kind, "cooldown_s": int(_cd)}
@@ -2584,7 +2420,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
             threading.Thread(target=_run, daemon=True,
                              name="verify-%s" % platform).start()
             _launched = True
-            # 窗口开着的这 15 分钟必须是「可见状态」（r482）：原先面板仍写
             # 「需登录 / 去验证」，用户点了看不到任何变化，只好再点一次——
             # 这才是连点的真实根因，光有幂等拒绝只是在事后拦，人还是懵的。
             try:
@@ -2636,7 +2471,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
         t0 = time.time()
         try:
             q = None
-            _far_p = [False]   # App 渠道：有航线、但日期全在视野外
             for _u in (rt.get("users") or []):
                 for _r in (_u.get("routes") or []):
                     # 航线可能是 dict（原始配置）也可能是 Route 对象
@@ -2658,24 +2492,14 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                             continue
                         if _want == "intl" and not _is_intl:
                             continue
-                        # App 渠道必须选视野内的日期：自检验的是链路，
-                        # 拿超视野日期去问必然 0 条，会把能力边界误报成
-                        # 渠道故障（2026-11-25 实录：6 条航线全在 2027-02）。
+                        # 自检要选可采日期：拿超视野日期去问必然 0 条，
+                        # 会把能力边界误报成被拦。
                         _qd = _pick_probe_date(
                             _ds, platform, rt.get("cfg") or cfg)
-                        if _qd is None:
-                            _far_p[0] = True
-                            continue
                         q = (_fc, _tc, _qd)
                         break
                 if q:
                     break
-            if not q and _far_p[0]:
-                return {"ok": False,
-                        "err": "配置日期都超出 App 视野（%d 天），自检未发"
-                               "请求（能力边界，不是渠道故障）"
-                               % _app_horizon_days(
-                                   rt.get("cfg") or cfg, platform)}
             if not q and _want:
                 return {"ok": False,
                         "err": "当前配置没有%s航线，无法按该范围自检"
@@ -2770,7 +2594,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
         from core.pulse import PULSE
         from datetime import datetime as _dtm
         # 轮次标记（单源）：同一轮多航线按顺序完成可跨 8-10 分钟，
-        # 控制台 420s 断口聚类会把先完成的 NRT/BKK 误判为“补位”并
         # 压掉真达标。这里把本轮开始时刻落盘，state 以它划轮，
         # 不再靠行间断口猜。end 只作审计留痕，不参与新鲜度判断。
         _scan_marker = os.path.join(
@@ -2794,7 +2617,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
         if pac is not None:
             try:
                 if not force and pac.quiet_now():
-                    # r391：窗口结束即补采。跳过轮不落轮次标记，但若照常
                     # 按 24–37 分钟的间隔接力，07:00 窗口结束后最坏还要
                     # 再等半小时才有第一轮（数据已 6 小时陈旧）。把下次
                     # 触发重排到窗口结束 +1 分钟。
@@ -2861,7 +2683,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                     else:
                         pac.set_health(_p, _node.get("rate") or 0,
                                        _node.get("attempts") or 0)
-                    # 维度级成功率（r1063 T15）：日历烂不该把整家渠道降频。
                     # 每个维度自成一份样本；样本不足的维度在
                     # `_health_penalty()` 里自动回落到渠道级，所以这里不做门槛。
                     for _d, _dn in (_node.get("dims") or {}).items():
@@ -2873,7 +2694,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                             pac.set_health(_p, (_dn or {}).get("rate") or 0,
                                            (_dn or {}).get("attempts") or 0,
                                            dim=_d)
-                    # 链路级成功率（r1063 T16）：`H5/API`、`PC`、`API` 这类通路
                     # 也要能独立调速。`path_stats` 的 `paths` 正是「每条入口一条」，
                     # 维度由 `dim_of_path()` 归（与账本同源，不另猜）。
                     try:
@@ -2921,7 +2741,7 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
         PULSE.begin()
         ch_rows = {}   # 渠道 → 本轮合计行数（整轮零记录哨输入）
         _paced_n = [0]  # 本轮被节流主动跳过的渠道查询数（可观测）
-        _nonatt_n = [0]  # 本轮能力边界轮数（App 日期超视野等，不算断供）
+        _nonatt_n = [0]  # 本轮能力边界轮数（不算断供）
         _ran_plats = set()  # 本轮真正发过请求的渠道（告警只对它们计数）
         qry_sup = {}   # 渠道 → {dom/intl: [有记录查询数, 采集查询数]}
         # （部分断供哨输入，c330 F1 起按域分流：intl 结构性零供给面
@@ -2956,7 +2776,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
             """
             # 开关走参数层（`pac.warmup_on`）：`pac.cfg["warmup_enabled"]` 是
             # `refresh()` 那一刻的快照，只作没有覆盖时的兜底；渠道级覆盖、
-            # 维度级覆盖与热改都要在**这一轮用之前**现读（复核 2026-11-06）。
             if pac is None or not pac.warmup_on(c.name, dim=dim):
                 return
             in_list = c.name in (pac.cfg.get("warmup_platforms") or ())
@@ -3013,7 +2832,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
             # 的键就是渠道，查不到 `渠道/维度` 层的策略；维度只有交给
             # `gate_path()` 才生效，所以它必须一路传到闸门，不许在中间丢掉。
             t0 = time.time()
-            # 任务起点（r1063 T29）：与 t0 同刻，但语义不同——
             # 它用于把「限速等待」和「真实抓取」分开计。
             _t_task0 = t0
             prices = []
@@ -3035,7 +2853,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
             # c.paths / last_scene，锁外读可能读到"下一个查询"的证据，
             # 把 A 查询的拦截算到 B 查询头上。这里一次快照，后续只用副本。
             # 3/5 区闸门一律在「渠道锁外」判定与等待——持锁睡眠会把
-            # 5 家渠道串成一条队，慢渠道拖死整轮（旧 310s 预防等待的教训）
             if pac is not None:
                 try:
                     _days = None
@@ -3059,7 +2876,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                             _ch.get("reason") or "?", fc_, tc_, d_)
                         pac.note_paced(c.name, "breaker")
                         return [], "paced"
-                    # 维度闸门（r1063 T10）：`plan_query`/`allow` 的键是渠道，
                     # 查不到 `渠道/维度` 这一层。`gate_path(plat, dim, "")`
                     # 把「整个维度」求值一遍（策略停用 → 熔断 → 限速），于是
                     # 策略里写 `ctrip/calendar: {path_fallback.enabled: false}`
@@ -3175,9 +2991,8 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
             paths = _paths
             _soft = any(x.get("status") == "soft_reject" for x in paths)
             # 非采集轮（能力边界/我方让位/基础设施）：**不产数，但也不算断供**。
-            # 早退的 App 渠道（日期超视野）与登录墙让位都落在这里——把它们
-            # 记成失败会同时污染三处：yield_stats 成功率、渠道零数据告警、
-            # 失败换道（换过去还是同一条能力边界，白烧设备时间）。
+            # 能力边界早退与登录墙让位都落在这里——把它们记成失败会同时
+            # 污染两处：yield_stats 成功率、渠道零数据告警。
             _non_attempt = (not prices) and _round_non_attempt(paths)
             if pac is not None and not _non_attempt:
                 try:
@@ -3204,14 +3019,12 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                 if prices:
                     # 出数即健康：哪怕某条 fallback 路径被拒（H5 blocked →
                     # PC ok），也不能据失败路径把整渠道熔断——那会把
-                    # "换路径成功"误判成"被封"，是本末倒置。
                     # 但旧轮 worker 的结果不能改新轮的熔断/TTL 状态。
                     if _gen_ok:
                         # 连续成功才完全清零 strikes：只成功一次就复位，
                         # 会让抖动渠道在"冷却/恢复"间反复横跳。
                         # 成功来自哪条通路就只清「渠道层 + 那一条」：`H5` 的
                         # 实时冷却不许被 `PC` 的一次成功顺手免掉（复核
-                        # 2026-11-06 第 3 条）。认不出唯一条通路时传空串，
                         # 语义是「这一渠道的全部层级」＝之前的行为。
                         pac.note_ok(c.name, path=_evidence_path(
                             [x for x in paths
@@ -3240,9 +3053,7 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                             retry_after=_ra,
                             # 证据落在唯一一条通路上就记 `渠道|链路`：
                             # 否则链路级熔断键永远不出现，`gate_path()` 的
-                            # 熔断腿只看得到渠道键（复核 2026-11-06 第 3 条）。
                             path=_evidence_path(_bad),
-                            # 维度（r1063 fix-wave 2）：`breaker_switch.enabled`
                             # 的 `渠道/维度` 覆盖要在这里生效，否则「这个维度
                             # 别熔断」只是界面文案。`dim` 只参与开关求值，
                             # 记账键仍是 渠道 / 渠道|链路。
@@ -3293,7 +3104,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                         # 自动开窗（可配置）：命中人机验证时直接把窗口端到
                         # 人面前，不用等人发现状态条变红。同渠道 10 分钟内
                         # 只开一次，防连点。
-                        # 按渠道求值（r1063 T56）：`auto_verify` 是
                         # `captcha_solve` 族的参数、声明了 channel 作用域，
                         # 原来读顶层 cfg → 只能全局开关，渠道覆盖被忽略。
                         # 参数层没意见时回落到 cfg（行为不变）。
@@ -3319,7 +3129,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                                         target=verify_channel, args=(c.name,),
                                         daemon=True).start()
                             else:
-                                # 「自动开窗已关闭」要留痕（r505）：否则命中验证后
                                 # 界面只剩「需验证」，用户既不知道本来可以自动处理，
                                 # 也不知道是自己关掉的——属「可识别」缺口。
                                 logger.warning(
@@ -3359,9 +3168,7 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                 PULSE.channel(c.name, len(prices), time.time() - t0)
             except Exception:
                 pass
-            # 耗时构成（r1063 T27）：登记本次任务实际耗时（含节流等待）。
             # 与「墙钟」相比，才知道一轮慢是「活多」还是「在等最慢的那家」。
-            # 渠道等待（r1063 T30）：闸门 + 渠道内部限速/退避，与抓取耗时分开。
             try:
                 _wf = float(getattr(c, "waited_s", 0.0) or 0.0)
                 _wd = _wf - float(_wait_seen.get(c.name) or 0.0)
@@ -3380,7 +3187,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                 pass
             return prices, ("non_attempt" if _non_attempt else "ok")
 
-        # 往返回程日旁挂（R15，INTL_DESIGN §2.6；r339 多返程扩展）：
         # 查询键 (fc,tc,d) → 返程日列表——同键多用户取并集（去重保
         # 序；往返对同 OD 同日异回程的混订场景由列表语义承载）
         ret_dates = {}
@@ -3398,95 +3204,7 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                                 ret_dates[(fc_, tc_, d_)].append(_rd)
 
         user_pairs = {}   # 按用户聚合 (route, prices)，轮末一次聚合推送
-        chart_cache = {ui: {} for ui in range(len(users))}
-        # ── 预置换道（r1063 T23）──────────────────────────────────────
-        # 上一轮就被**行为型**风控拦住的渠道，本轮直接把它的 App 孪生放进同一
-        # 波并行采：省掉"整波结束再补采"的那一个往返。决策与记账都收在
-        # `core.failover.preload_targets`（每轮一次，不按查询数记账）。
-        _preload = {}
-        try:
-            from core import failover as _fo_pre
-            _want_pre = set()
-            for _u in users:
-                _want_pre |= set(_u.get("platforms") or ())
-            _preload = _fo_pre.preload_targets(
-                rt.get("scene") or {}, _want_pre, rt.get("cfg") or cfg,
-                user_data_dir=session_root, logger=logger)
-            if _preload and rt.get("pacing") is not None:
-                rt["pacing"].note_failover(
-                    preload=len(_preload),
-                    note="预置 " + "、".join("%s→%s" % (a, b)
-                                            for a, b in _preload.items())[:100])
-                # 进同一本干预台账（r1063 T52）：否则策略行永远显示 0 次
-                try:
-                    for _src3, _app3 in _preload.items():
-                        storage.save_intervention(
-                            platform=_src3, action="strategy_app_fallback",
-                            ok=True, rows=0,
-                            note="[app_fallback] 预置换道 %s→%s"
-                                 % (_src3, _app3))
-                except Exception:
-                    pass
-        except Exception as _pfe:
-            logger.warning("[换道] 预置决策失败（不影响采集）：%s",
-                           str(_pfe)[:80])
-        # r1063 T202：**反补**决策（每轮一次）。与上面 `_preload` 正好相反方向：
-        # App 被登录墙/崩溃拦死时，让同名浏览器渠道接这一波——否则用户只订阅
-        # App 时，App 一拦那些航线整轮没数。开关/预算/冷却全复用换道那套。
-        _backstop = {}
-        try:
-            from core import failover as _fo_back
-            _want_back = set()
-            for _u in users:
-                _want_back |= set(_u.get("platforms") or ())
-            # 从 pacing 快照取"真账事实"：文件里没墙不等于能跑
-            # （携程 App 首页有会员、**搜索时**才弹手机验证码登录）。
-            _blk_map = {}
-            # r1063 T205：先按**采集侧真相**判（登录墙/设备掉线），
-            # 不依赖 pacing 是否已挂接——否则这里会静默得到空集合，
-            # 事后看日志就像"机制没生效"。
-            try:
-                for _app0 in sorted(_want_back):
-                    if not str(_app0).startswith("app_"):
-                        continue
-                    _blk0, _w0 = _fo_back._app_blocked(_app0, session_root)
-                    if _blk0:
-                        _blk_map[_app0] = True
-            except Exception:
-                pass
-            try:
-                _snap_b = (rt["pacing"].snapshot()
-                           if rt.get("pacing") is not None else {}) or {}
-                for _k, _chb in (_snap_b.get("channels") or {}).items():
-                    if not isinstance(_chb, dict):
-                        continue
-                    _paths_b = _chb.get("paths") or {}
-                    _tot = sum(int((v or {}).get("attempts") or 0)
-                               for v in _paths_b.values())
-                    _okb = sum(int((v or {}).get("attempts") or 0)
-                               for v in _paths_b.values()
-                               if float((v or {}).get("rate") or 0) > 0)
-                    _cooldown_login = (
-                        str(_chb.get("state") or "") == "cooldown"
-                        and str(_chb.get("reason") or "") == "login")
-                    if (bool(_chb.get("needs_login")) or _cooldown_login
-                            or (_tot >= 5 and _okb == 0)):
-                        _blk_map[_k] = True
-            except Exception:
-                _blk_map = {}
-            # r1063 T204：**不在轮首定反补**——"浏览器通路是否已在跑"是
-            # **按航线**的事实。轮首用"用户平台并集"判，等于"只要用户订了
-            # ctrip 就永远不反补"（真机一条 [反补] 都没有）。所以这里只算
-            # 被拦集合 `_blk_map`，反补在航线循环里按 `plats` 判。
-        except Exception as _bfe:
-            logger.warning("[反补] 决策失败（不影响采集）：%s", str(_bfe)[:80])
-        try:
-            logger.info("[反补] 本轮被拦的 App：%s（浏览器通路已在跑的不补）",
-                        sorted(_blk_map or {}))
-        except Exception:
-            pass
         for qi, (fc, tc, d) in enumerate(queries):
-            # r1063 T172（一切可中断）：手动中止在**航线边界**生效——
             # 不强杀线程（浏览器/设备线程没有安全中断点，硬杀会留半截状态）；
             # 语义是"不再派发下一条航线"，正在飞的那条自然跑完并照常落库。
             try:
@@ -3513,63 +3231,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                                 continue
                             if v > 0:
                                 th_min = v if th_min is None else min(th_min, v)
-            # r1810：日期超出某个 App 渠道的视野，就别派它（省一次 App 启动）。
-            # 往返查询的返程日也算：任一腿超视野，App 同样出不了价。
-            try:
-                _rd_q = ret_dates.get((fc, tc, d)) or []
-                plats, _far = _drop_far_app_channels(plats, d, cfg, ret_dates=_rd_q)
-                for _fp, _hz in _far:
-                    logger.info("[规划] %s 不采 %s：超出 App 视野 %d 天"
-                                "（交浏览器通路）", _fp, d, _hz)
-            except Exception as _fe:
-                logger.warning("[规划] App 视野过滤失败，照常派发: %s",
-                               str(_fe)[:80])
-            # 预置换道（r1063 T23）：该查询订阅了被拦渠道，就把它的 App 孪生
-            # 一起拉进这一波——两条通路并行，而不是串行补采。
-            # r1063 T204：反补——**按航线**判"这条航线上有没有该浏览器渠道"。
-            # 放在 _preload 之前：先保证"这家还有路"，再谈"换到 App"。
-            try:
-                from core import failover as _fo_rt
-                for _app1 in [x for x in sorted(plats) if _blk_map.get(x)]:
-                    _br1, _why1 = _fo_rt.plan_backstop(
-                        _app1, rt.get("cfg") or cfg,
-                        user_data_dir=session_root, running=plats,
-                        blocked=True)
-                    if not _br1 or _br1 in plats:
-                        # 不补也要留痕：App 被拦 + 浏览器通路已在跑 = 无需反补，
-                        # 这是**正常**结局。没有这行日志，事后会误判成"机制没生效"。
-                        if _why1:
-                            logger.info("[反补] 跳过 %s：%s", _app1, _why1)
-                        continue
-                    plats.add(_br1)
-                    _fo_rt.note_switch("backstop:" + _app1, _br1,
-                                       user_data_dir=session_root)
-                    logger.info("[反补] %s 本轮由 %s 接口代采（%s）",
-                                _app1, _br1, _why1)
-                    try:
-                        storage.save_intervention(
-                            platform=_app1, action="strategy_app_backstop",
-                            ok=True, rows=0, note="[app_backstop] " + _why1)
-                    except Exception:
-                        pass
-            except Exception as _bfe2:
-                logger.warning("[反补] 按航线决策失败（不影响采集）：%s",
-                               str(_bfe2)[:80])
-            for _src0, _app0 in list((_preload or {}).items()):
-                if _src0 in plats and _app0 not in plats:
-                    plats.add(_app0)
-            # r1810 的视野过滤发生在「订阅平台并集」那一刻，而反补/预置换道
-            # 之后还会往 plats 里加 App 孪生——超视野的 App 就这样又混回来，
-            # 白起一次设备（账本里正是 `app-date unsupported`）。这里复滤一次：
-            # 过滤是幂等的，已经滤掉的不再出现，只有新加进来的会被剔。
-            try:
-                plats, _far2 = _drop_far_app_channels(plats, d, cfg, ret_dates=_rd_q)
-                for _fp2, _hz2 in _far2:
-                    logger.info("[规划] %s 不采 %s：超出 App 视野 %d 天"
-                                "（交浏览器通路）", _fp2, d, _hz2)
-            except Exception as _fe2:
-                logger.warning("[规划] App 视野复滤失败，照常派发: %s",
-                               str(_fe2)[:80])
             _crawlers = get_crawlers(plats)
             _chans = [c.name for c in _crawlers]
             for c in _crawlers:
@@ -3581,7 +3242,7 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
             # 去哪儿的全局限流错峰由 qunar 渠道自身控制（类级时间锁），
             # 不再让其余渠道陪等
             all_prices = []
-            _wrote_ids = set()   # r1778：已落库的行（按对象 id）
+            _wrote_ids = set()
 
             def _flush_now(_rows):
                 """r1778：采到即落库，别再等整条查询收齐。
@@ -3603,19 +3264,12 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
             if _cap:
                 _mw = min(_mw, _cap)
             ex = concurrent.futures.ThreadPoolExecutor(max_workers=_mw)
-            # 维度（r1063 T10）：这条查询挂了返程日就是往返采集，否则是
             # 列表/明细。日历、多程、低价走各自的特价链路
             # （`_specials_for_user`），不经过 `_timed_fetch`，所以这里只有
             # 这两种取值；判断口径收在 `_dim_of_query()` 一处。
             _dim = _dim_of_query(ret_dates.get((fc, tc, d)))
-            # 换跑道（r1063 T22）：被**行为型**强风控拦住的渠道，本轮改用 App 通路
             # 再采一次。`kind` 来自 `_timed_fetch` 写进 rt["scene"] 的案发现场。
-            try:
-                from core import failover as _fo
-            except Exception:
-                _fo = None
             _blocked = {}
-            # 耗时构成（r1063 T27）：只记墙钟起点；任务耗时按查询键登记在
             # 全局表里（工作线程是闭包引用，重绑列表会让迟到任务串味）。
             _q_t0 = time.time()
             _qkey = (str(fc), str(tc), str(d))
@@ -3648,23 +3302,19 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                             pass
                         continue
                     if _meta == "non_attempt":
-                        # 能力边界轮（App 日期超视野 / 本渠道不支持该通路）：
-                        # 请求可能发出去了，但**注定零行**。计进 ch_rows 会让
-                        # 「渠道连续零数据」告警永真，计进健康分母会把比率
-                        # 拉红，交给换道还会去试同一条边界——三处都错。
+                        # 能力边界轮（本渠道不支持该通路）：请求可能发出去了，
+                        # 但**注定零行**。计进 ch_rows 会让「渠道连续零数据」告警
+                        # 永真，计进健康分母会把比率拉红——两处都错。
                         # 与 paced 同处置：不进任何「断供」口径，只计数可观测。
                         _nonatt_n[0] += 1
                         continue
                     _ran_plats.add(_nm)
                     all_prices.extend(prices)
-                    _flush_now(prices)   # r1778：采到即落库
+                    _flush_now(prices)
                     ch_rows[_nm] = ch_rows.get(_nm, 0) + len(prices)
-                    if _fo is not None and not prices:
-                        _kind0 = str(((rt.get("scene") or {}).get(_nm) or {})
-                                     .get("kind") or "")
-                        # r1063 T67：停服也算值得换道（App 是唯一通路）
-                        if _fo.is_switch_worthy(_kind0):
-                            _blocked[_nm] = _kind0
+                    _kind0 = str(((rt.get("scene") or {}).get(_nm) or {}).get("kind") or "")
+                    if not prices and _kind0:
+                        _blocked[_nm] = _kind0
                     # 分母按域分流（c330 F1）：渠道×域结构性零供给面
                     # （intl 全断）不与 dom 满勤合并成假比率，qsup 逐域
                     # 独立评估——intl 全断归 zrow 领地，dom 满勤不评估
@@ -3681,65 +3331,11 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                     _qs[1] += 1
             finally:
                 # wait=False：泊车 worker（无超时 playwright 调用）不随
-                # 栅栏 join——with 形态的 shutdown(wait=True) 曾把已放行
                 # 的栅栏重新焊死在退出路径上
                 ex.shutdown(wait=False)
-            def _app_ready(_app_plat):
-                """App 通路就绪吗（r1063 T34）：只查**能离线判定**的部分。
 
-                能判定的是"这条通路根本没开"——`android.enabled=false`、
-                或者 App 渠道压根没注册。这两种换过去必然 0 条，还白占一天
-                一次的换道额度。
-                **判不了的（会话是否已登录）不猜**：返回就绪，让换道去试，
-                失败会由归因（T33）说清是"未登录"还是"被拦"。
-                """
-                try:
-                    from core.android.config import normalize as _an
-                    sec = _an(((rt.get("cfg") or cfg or {}).get("android")
-                               or {}))
-                    if not getattr(sec, "enabled", False):
-                        return False, "安卓链路未启用（android.enabled=false）"
-                except Exception:
-                    pass
-                try:
-                    from crawlers import REGISTRY as _REG
-                    if str(_app_plat) not in _REG:
-                        return False, "App 渠道 %s 未注册" % _app_plat
-                except Exception:
-                    pass
-                return True, ""
 
-            # ── App 版本与改版侦测（r1063 T64）─────────────────────────
-            # 用户实测智行今天升级到 10.26.2。App 升级/改版会让"按坐标点、按文案
-            # 认屏"的规则失效，但**"它今天升级了"这件事以前系统看不见**。
-            # 这里每轮比一次版本；并对"连续 0 行 + 认不出页面"的 App 渠道报改版嫌疑。
-            try:
-                from core.android import appversion as _av
-                from core.android.runtime import get_runtime as _get_rt
-                _rt = _get_rt({"android": (rt.get("cfg") or cfg or {}).get(
-                    "android")} or {})
-                _dev = _rt.device() if _rt is not None else None
-                if _dev is not None:
-                    from crawlers import REGISTRY as _REG2
-                    _pk2 = {str(c.package): p for p, c in _REG2.items()
-                            if str(p).startswith("app_")
-                            and getattr(c, "package", "")}
-                    _av.check(_dev, list(_pk2), root=session_root,
-                              plat_of=lambda _p: _pk2.get(_p, ""),
-                              logger=logger)
-                    # 改版嫌疑：本轮 0 行 + 认不出页面，连续两轮就报
-                    for _ap, _pkplat in _pk2.items():
-                        if _pkplat not in (plats or ()):
-                            continue
-                        _rows = int((ch_rows or {}).get(_pkplat) or 0)
-                        _path = str((rt.get("_last_path") or {}).get(_pkplat)
-                                    or "")
-                        _av.note_layout_risk(_pkplat, rows=_rows, path=_path,
-                                             root=session_root, logger=logger)
-            except Exception as _ave:
-                logger.debug("[App版本] 检查失败（不阻断）：%s", str(_ave)[:80])
-
-            # ── 会话维护（r1063 T47）：连续被拦就换一份干净档案 ──────────
+                        # ── 会话维护（r1063 T47）：连续被拦就换一份干净档案 ──────────
             # 依据用户实机观察：飞猪验证码过不去，清掉数据后又能看到机票。
             # 只挪不删（可还原）、有阈值/冷却/每日上限、失败绝不阻断本轮。
             try:
@@ -3789,147 +3385,7 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
             except Exception as _sre:
                 logger.warning("[会话] 检查失败（不阻断）：%s", str(_sre)[:80])
 
-            # ── 第二波：换跑道（r1063 T22）─────────────────────────────
-            # 只对**行为型**被拦的浏览器渠道换道；图像型先由验证码模块自己解。
-            # 换道有每日上限与冷却，禁止来回横跳（PC 被拦 → App 被拦 → PC 再试
-            # 只会把两条路的分数一起打低）。
-            if _fo is not None and _blocked:
-                for _nm, _kind0 in list(_blocked.items()):
-                    try:
-                        _app, _why = _fo.plan_switch(
-                            _nm, _kind0, rt.get("cfg") or cfg,
-                            user_data_dir=session_root, running=_chans,
-                            ready=_app_ready)
-                    except Exception as _fe:
-                        logger.warning("[换道] %s 决策失败：%s", _nm, _fe)
-                        continue
-                    if not _app:
-                        logger.info("[换道] %s 不换道：%s", _nm, _why)
-                        # 只有"被挡住"才记归因；"已在跑/冷却/上限"是正常状态，
-                        # 记进去会让原因表被正常状态淹掉。
-                        if "未就绪" in str(_why) and rt.get("pacing") is not None:
-                            try:
-                                rt["pacing"].note_failover(
-                                    reason="换道被挡：%s" % str(_why)[:40])
-                            except Exception:
-                                pass
-                        continue
-                    # 第二波换道走 `plan_switch` 挑 App，不经过 r1810 的规划
-                    # 过滤：日期超视野时换过去必然零行，白起一次设备，还会
-                    # 让这个 App 渠道背上「连续 N 轮零数据」（2026-11-25 实录：
-                    # 携程网页被拦 → 换 app_ctrip → 6 条航线全在 2027-02，
-                    # 34 轮零数据后误推「验证码/限流」告警）。
-                    try:
-                        _rd3 = ret_dates.get((fc, tc, d)) or []
-                        _kept3, _far3 = _drop_far_app_channels({_app}, d, cfg, ret_dates=_rd3)
-                        if _app not in _kept3:
-                            _hz3 = _far3[0][1] if _far3 else 0
-                            logger.info("[换道] %s 不换 %s：%s 超出 App 视野 "
-                                        "%d 天（交浏览器通路）",
-                                        _nm, _app, d, _hz3)
-                            if rt.get("pacing") is not None:
-                                rt["pacing"].note_failover(
-                                    reason="目标 App 超出日期视野")
-                            continue
-                    except Exception:
-                        pass
-                    try:
-                        _apps = get_crawlers([_app])
-                    except Exception as _ae:
-                        logger.info("[换道] %s 起不来（未配置/依赖缺失）：%s",
-                                    _app, str(_ae)[:80])
-                        if rt.get("pacing") is not None:
-                            rt["pacing"].note_failover(
-                                switched=1, rows=0, reason="App 通路不可用",
-                                note="%s 起不来：%s" % (_app, str(_ae)[:60]))
-                        continue
-                    if not _apps:
-                        if rt.get("pacing") is not None:
-                            rt["pacing"].note_failover(
-                                switched=1, rows=0, reason="App 通路未配置",
-                                note="%s 没有可用实例" % _app)
-                        continue
-                    logger.info("[换道] %s → %s：%s", _nm, _app, _why)
-                    _ex2 = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-                    try:
-                        _f2 = _ex2.submit(_timed_fetch, _apps[0], fc, tc, d,
-                                          th_min, rt.get("_round_gen"),
-                                          list(_chans) + [_app], _dim)
-                        _r2, _to2 = _collect_route_futures(
-                            {_f2: _app}, timeout_s=_route_timeout([_app]),
-                            logger=logger)
-                        _got = 0
-                        _app_paced = False
-                        _app_nonatt = False
-                        for _nm2, _res2 in _r2:
-                            _meta2 = (_res2[1] if isinstance(_res2, tuple)
-                                      and len(_res2) == 2 else "ok")
-                            _paced2 = _meta2 == "paced"
-                            _pr2 = (_res2[0] if isinstance(_res2, tuple)
-                                   and len(_res2) == 2 else (_res2 or []))
-                            if _paced2:
-                                _app_paced = True
-                                continue
-                            if _meta2 == "non_attempt":
-                                # 能力边界（App 日期超视野等）：换道过去也
-                                # 注定零行。不算回采失败，更不能把这个渠道
-                                # 写进 ch_rows——整轮零记录哨只认 ch_rows，
-                                # 写进去就变成「渠道连续 N 轮零记录」永真。
-                                _app_nonatt = True
-                                continue
-                            _got += len(_pr2 or [])
-                            all_prices.extend(_pr2 or [])
-                            _flush_now(_pr2 or [])   # r1778
-                            ch_rows[_app] = ch_rows.get(_app, 0) + len(_pr2 or [])
-                        _fo.note_switch(_nm, _app, ok=bool(_got),
-                                        user_data_dir=session_root)
-                        # 成效入账（r1063 T51）：跨进程的 7 天账本
-                        try:
-                            from core import strategy_ledger as _led
-                            _led.record_failover(switches=1, rows=_got,
-                                                 root=session_root)
-                            if _got:
-                                # 重建之后第一次出数 → 记「恢复」
-                                _led.mark_recovered(_nm, root=session_root)
-                        except Exception:
-                            pass
-                        try:
-                            storage.save_intervention(
-                                platform=_nm, action="strategy_app_fallback",
-                                ok=bool(_got), rows=_got,
-                                note="[app_fallback] 换道 %s→%s 回采 %d 条"
-                                     % (_nm, _app, _got))
-                        except Exception:
-                            pass
-                        if rt.get("pacing") is not None:
-                            # 归因（r1063 T33）：0 条要能说清是哪一种
-                            _rs = ""
-                            if not _got:
-                                _app_kind = str(
-                                    ((rt.get("scene") or {}).get(_app) or {})
-                                    .get("kind") or "")
-                                if _app_paced:
-                                    _rs = "App 通路被节流"
-                                elif _app_nonatt:
-                                    _rs = "App 通路能力边界（如日期超出视野）"
-                                elif _app_kind:
-                                    _rs = "App 通路也被拦（%s）" % _app_kind
-                                else:
-                                    _rs = "App 通路无票/未登录"
-                            rt["pacing"].note_failover(
-                                switched=1, rows=_got, reason=_rs,
-                                note="换道 %s→%s 回采 %d 条%s"
-                                     % (_nm, _app, _got,
-                                        ("（" + _rs + "）") if _rs else ""))
-                        logger.info("[换道] %s 经 %s 回采到 %d 条", _nm, _app, _got)
-                    except Exception as _se:
-                        _fo.note_switch(_nm, _app, ok=False,
-                                        user_data_dir=session_root)
-                        logger.warning("[换道] %s → %s 失败：%s", _nm, _app,
-                                       str(_se)[:80])
-                    finally:
-                        _ex2.shutdown(wait=False)
-            # 耗时构成（r1063 T27）：墙钟 = 提交到收齐；有效工作 = 各任务耗时之和。
+# 耗时构成（r1063 T27）：墙钟 = 提交到收齐；有效工作 = 各任务耗时之和。
             try:
                 _mine = []
                 with _LAT_LOCK:
@@ -3972,16 +3428,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                     logger.exception("[航班日桶] %s→%s %s 刷新失败",
                                      fc, tc, d)
             _field_sentinel(all_prices, logger)
-            # 走势图按用户各自生成（多租户同 OD 时各用户阈值/衔接
-            # 下限画自己的图——「全部用户 seen 首遇配置胜出」的内容
-            # 级渗漏与本地互覆双根治；charts_fn 返回 {(from,to,date):
-            # url} 整表，取本航线单 URL 入该用户缓存，alerter 拿到
-            # dict 嵌进 markdown 变裂图）
-            for ui in sorted(registry[(fc, tc, d)]):
-                _cu = charts_fn(fc, tc, d, users[ui]["name"]) or {}
-                _cu_url = _cu.get((fc, tc, d))
-                if _cu_url:
-                    chart_cache[ui][(fc, tc, d)] = _cu_url
             # 分发：按用户聚合本轮全部 (route, prices)，
             # 一轮一消息（每航线一个小节，明细合并一张总表）
             for ui in sorted(registry[(fc, tc, d)]):
@@ -4009,7 +3455,7 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
                     ",".join(_lr.get("busy") or []) or "无")
                 if _nonatt_n[0]:
                     logger.info(
-                        "[节流] 其中 %d 次是能力边界轮（如 App 日期超出视野），"
+                        "[节流] 其中 %d 次是能力边界轮（该渠道本来就做不到），"
                         "不计断供、不进健康分母", _nonatt_n[0])
             except Exception as _pe:
                 logger.warning("[节流] 账本汇总失败: %s", _pe)
@@ -4067,7 +3513,6 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
         # 轮末统一分发（全部航线采集完成后聚合推送）
         for ui, pairs in user_pairs.items():
             try:
-                alerters[ui].round_charts = chart_cache.get(ui) or {}
                 alerters[ui].check_multi(pairs)
             except Exception as e:
                 logger.warning("[%s] 聚合推送异常: %s", users[ui]["name"], e)
@@ -4134,7 +3579,7 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
             _channel_partial_sentinel(qry_sup, logger)
         except Exception as e:
             logger.warning("[解析哨兵] 部分断供哨异常: %s", e)
-        # 渠道会话失效钉钉告警哨（r338 用户提案：需人工干预类渠道
+        # 渠道会话失效告警哨（r338 用户提案：需人工干预类渠道
         # 问题浮出推送面，日志级告警用户零感知实录）
         try:
             _channel_login_alert_sentinel(
@@ -4196,25 +3641,15 @@ def make_sweep_job(cfg, rt, logger, storage, charts_fn):
 
 def acquire_instance_lock() -> bool:
     """单实例互斥锁：多实例并发会抢采/互踩 DB/调度互相干扰（历史多轮
-    事故）。锁文件 data/.instance.lock 被第二个实例加锁失败 → 立即
-    退出；进程退出时 OS 自动释放（含崩溃）。三平台（R50）：Windows
-    msvcrt.locking / POSIX fcntl.flock。"""
+    退出；进程退出时 OS 自动释放（含崩溃）。POSIX fcntl.flock。"""
     lock_path = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "data", ".instance.lock")
     os.makedirs(os.path.dirname(lock_path), exist_ok=True)
     global _LOCK_FP
     _LOCK_FP = open(lock_path, "a+b")
     try:
-        if sys.platform == "win32":
-            import msvcrt
-            msvcrt.locking(_LOCK_FP.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(_LOCK_FP.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return True
-    except ImportError:
-        # 理论不可达（msvcrt/fcntl 皆标准库）：双保险友好出口
-        print("⚠ 当前平台无文件锁原语：跳过单实例锁（多实例风险由部署方保证）")
+        import fcntl
+        fcntl.flock(_LOCK_FP.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True
     except OSError:
         try:
@@ -4234,11 +3669,9 @@ def main():
     ap.add_argument("--once", action="store_true", help="每条航线只运行一次后退出")
     ap.add_argument("--setup", action="store_true", help="重跑配置向导")
     ap.add_argument("--report", action="store_true",
-                    help="立即生成价格走势图并推送钉钉（未配图床则只存本地）")
+                    help="立即生成价格日报并推送 Bark")
     ap.add_argument("--install-browser", action="store_true",
                     help="仅安装/更新 chromium 内核后退出")
-    ap.add_argument("--app-status", action="store_true",
-                    help="检查 Android 运行时（App 渠道）状态后退出；只读，不安装任何东西")
     ap.add_argument("--setup-login", action="store_true",
                     help="顺序弹出浏览器引导登录所有已启用渠道（每家登录一次永久复用）")
     ap.add_argument("--login", metavar="PLATFORM",
@@ -4247,62 +3680,11 @@ def main():
                     help=argparse.SUPPRESS)
     args = ap.parse_args()
 
-    # 锁在参数解析后：--version/--help 曾被单实例锁拦下，
-    # 发版门禁「exe 实跑 --version」在监控运行时必假红
     if args.restart_delay > 0:
         # 自重启通道（webui /api/restart 拉起）：旧进程约 1s 后退出才
         # 释放 data/.instance.lock——新实例即时抢锁必撞锁退场（十五§1
         # 同族），延迟到旧进程死后再加锁
         time.sleep(args.restart_delay)
-    if args.app_status:
-        # 只读体检：先于实例锁返回。体检不该因为"已有实例在跑"而失败
-        # ——恰恰相反，那正是用户想确认状态的时刻。
-        from core.android.bootstrap import status as _app_status
-        _p = Path(args.config)
-        _cfg = load_config(str(_p)) if _p.exists() else {}
-
-        def _app_evidence():
-            """「验证可采集」的判据：库里真有过 App 渠道的成功记录。
-
-            不看日志、不看配置——只认落库事实；读不到库就是没验证过，
-            保持未勾选，不猜。
-            """
-            try:
-                from core.storage import PriceStorage
-                _db = ((_cfg.get("output") or {}).get("db_path")
-                       or "data/prices.db")
-                import sqlite3
-                import os as _os
-                if not _os.path.exists(_db):
-                    return False
-                con = sqlite3.connect(_db)
-                try:
-                    row = con.execute(
-                        "SELECT COUNT(1) FROM flight_prices "
-                        "WHERE platform LIKE 'app_%'").fetchone()
-                    return bool(row and row[0] > 0)
-                finally:
-                    con.close()
-            except Exception:
-                return False
-
-        _st = _app_status(_cfg, evidence=_app_evidence)
-        print(f"Android 运行时：{_st['state']}")
-        print(f"  说明：{_st['detail']}")
-        _hd = _st.get("hardening") or {}
-        if _hd:
-            # 空 checks = 读不到（ok=None）也要显示"未确认"，
-            # 否则用户会以为"没有伪装问题"，而那正是静默失效的样子。
-
-            print("  伪装：" + ("已就位" if _hd.get("ok") else
-                              ("未确认" if _hd.get("ok") is None else "缺项")))
-            for _name, _ok, _val in _hd["checks"]:
-                print(f"    [{'x' if _ok else ' '}] {_name}（{_val}）")
-        for _s in _st.get("steps") or []:
-            print(f"    [{'x' if _s['done'] else ' '}] {_s['label']}")
-        if _st.get("next"):
-            print(f"  下一步：{_st['next']}")
-        return
 
     if not acquire_instance_lock():
         print("⚠ 已有实例在运行（检测到实例锁），本次启动退出。"
@@ -4310,7 +3692,6 @@ def main():
         sys.exit(1)
 
     # pidfile 进程自写（start.ps1 亦写同文件同值=双保险；/api/restart
-    # 直拉的新实例此前漏写→status/stop 假死盲区，r339g 活体首鸣实锤）
     try:
         (Path(__file__).resolve().parent / ".monitor.pid").write_text(
             str(os.getpid()), encoding="ascii")
@@ -4329,27 +3710,6 @@ def main():
         ensure_chromium(["qunar"])
         return
 
-    if args.app_status:
-        # 只读体检：打印 Android 运行时状态与下一步，不安装任何东西
-        from core.android.bootstrap import status as _app_status
-        _cfg = load_config(str(cfg_path)) if cfg_path.exists() else {}
-        _st = _app_status(_cfg)
-        print(f"Android 运行时：{_st['state']}")
-        print(f"  说明：{_st['detail']}")
-        _hd = _st.get("hardening") or {}
-        if _hd:
-            # 空 checks = 读不到（ok=None）也要显示"未确认"，
-            # 否则用户会以为"没有伪装问题"，而那正是静默失效的样子。
-
-            print("  伪装：" + ("已就位" if _hd.get("ok") else
-                              ("未确认" if _hd.get("ok") is None else "缺项")))
-            for _name, _ok, _val in _hd["checks"]:
-                print(f"    [{'x' if _ok else ' '}] {_name}（{_val}）")
-        for _s in _st.get("steps") or []:
-            print(f"    [{'x' if _s['done'] else ' '}] {_s['label']}")
-        if _st.get("next"):
-            print(f"  下一步：{_st['next']}")
-        return
 
     if not cfg_path.exists():
         # 无配置文件时给一个空骨架，直接进 web 页面配置（不再强制 CLI 向导）
@@ -4369,7 +3729,6 @@ def main():
 
     out = cfg.get("output", {})
     logger = setup_logger(_anchored(out.get("log_path"), "logs/monitor.log"))
-    # 启动级路径迁移（r339/r342「一切配置可变更化」）：源=上次成功
     # 启动记录（跨重启链式迁移），目标=本次 config.yaml；db/user_data
     # 自动搬迁，日志/内核目录不搬（切换后新位置生效，旧档保留）。
     _new_db = _anchored(out.get("db_path", "data/prices.db"),
@@ -4400,17 +3759,6 @@ def main():
         logger.warning("[迁移] 登录态搬迁失败（新目录继续；旧档保留）: %s", e)
     _apply_browser_dir(cfg)
     ensure_chromium(cfg.get("platforms") or ["qunar"], logger)
-    # App 渠道（可选）：只在勾了 App 渠道时才检查，未勾选零开销。
-    # 与 ensure_chromium 的差别：**不自动下载**——MuMu 约 7GB 且需一次
-    # 管理员确认，越界替用户装会被当成流氓行为，只给可执行的指引。
-    try:
-        from core.android.bootstrap import ensure_android_runtime
-        _app_plats = set()
-        for _u in (cfg.get("users") or []):
-            _app_plats |= set(_u.get("platforms") or [])
-        ensure_android_runtime(sorted(_app_plats), cfg, logger)
-    except Exception as e:
-        logger.warning("[app] 引导检查失败（不影响其他渠道）: %s", e)
     storage = PriceStorage(_anchored(out.get("db_path"), "data/prices.db"))
     # 迁移源状态只在库成功打开后落盘：路径不可写等启动失败时保留
     # 上一次成功源，下次启动仍能重试搬迁（提前落盘会让真源被遗忘）
@@ -4421,14 +3769,12 @@ def main():
     _sent_backfill_supplied(_anchored(out.get("db_path"), "data/prices.db"))
     # zdom 域供给基线 DB 回填（幂等）：哨上线时已处断供中的域进程内
     # 永不建立基线（tuniu dom 断供第 5 天「无哨在响」实录）——DB 历史
-    # 行按域补记「曾供给」，全库史结构零域（tongcheng intl）不补记
     _sent_backfill_domzero(_anchored(out.get("db_path"), "data/prices.db"))
 
     # 运行时容器：web 配置热重载时替换 users/alerters/cfg，sweep 每轮取最新；
     # rt["cfg"] 是配置的单一事实源（reload_config 同步更新）
     rt = {}
     rt["cfg"] = cfg
-    # 策略参数热链路（r1063 T14）**启动时也要喂一次**，不能只靠
     # `reload_config()`：`core/strategy_params` 是唯一求值入口，它自己不会去
     # 读配置文件——没人喂它就等于首轮所有 `decide()` / `gate_path()` 都按
     # 目录默认值跑，界面上「生效值/来源」恒为 `default`（配了不生效）。
@@ -4462,35 +3808,18 @@ def main():
                         or 8765))))
             if notifier:
                 logger.info("[%s] 已启用推送: %s", u["name"], type(notifier).__name__)
-            from core.notifier import build_urgent_notifier
-            urgent = build_urgent_notifier(ncfg, logger)
-            if urgent:
-                logger.info("[%s] 已启用达标强提醒: %s",
-                            u["name"], type(urgent).__name__)
             alerters.append(Alerter(
                 logger, notifier=notifier, storage=storage,
                 push_drop_min=float((ncfg or {}).get("push_drop_min", 30)),
                 push_rise_min=float((ncfg or {}).get("push_rise_min", 50)),
                 digest=bool((ncfg or {}).get("digest", False)),
-                at_mobile=str(((ncfg or {}).get("dingtalk") or {}).get(
-                    "at_mobile", "")),
-                # 心跳正文形态三态线（slim/full/auto，默认 slim）：
-                # 消费层完备而配置线缺席=示例键成死键文档（配置
-                # full/auto 静默无效果）；层级=notifier 顶层与
-                # push_drop_min 平级
-                heartbeat_style=str((ncfg or {}).get("heartbeat_style")
-                                    or "slim"),
                 storm_repeat=int((ncfg or {}).get("storm_repeat", 3)),
-                # 图床配置直传（推送表格图走 upload_chart 统一
-                # 入口，provider 可切 smms；freeimage 上传端点已封禁）
-                image_host=dict((ncfg or {}).get("image_host") or {}),
                 user=u["name"],
                 platforms=u.get("platforms"),
-                urgent_notifier=urgent,
                 quiet_start=str((ncfg or {}).get("quiet_start", "") or ""),
                 quiet_end=str((ncfg or {}).get("quiet_end", "") or ""),
-                # base_url 可配置：钉钉「完整详情」链接的可达性取决于它——
-                # 服务默认绑 127.0.0.1，手机端钉钉点开必死链；手机要看详情需
+                # base_url 可配置：消费端「完整详情」链接的可达性取决于它——
+                # 服务默认绑 127.0.0.1，手机端消费端点开必死链；手机要看详情需
                 # 配 web.base_url 为本机局域网地址（如 http://192.168.x.x:8765）
                 base_url=str((cfg.get("web") or {}).get("base_url") or (
                     "http://127.0.0.1:%d" % int(
@@ -4501,16 +3830,6 @@ def main():
 
     build_runtime()
 
-    # 走势图生成（按航线按用户：各用户以自己的配置画自己的图）
-    def charts_fn(fc, tc, d, user=""):
-        try:
-            from report import prepare_round_charts
-            return prepare_round_charts(cfg, logger,
-                                        route_override=(fc, tc, d),
-                                        user=user)
-        except Exception as e:
-            logger.warning("走势图准备失败: %s", e)
-            return {}
 
     sched_ref = [None, int((cfg.get("schedule") or {}).get(
         "interval_minutes", 30) or 30)]  # [scheduler实例, 当前周期]
@@ -4525,7 +3844,6 @@ def main():
         """web 配置保存后的热重载：重读 config.yaml 并重建用户/告警器。"""
         nonlocal cfg
         cfg = load_config(str(cfg_path))
-        # 策略参数热链路（r1063 T14）：**参数提供者是唯一热源**。
         # 为什么这一行是「改值立刻生效」的全部秘密：`set_config()` 存的是这整份
         # cfg 的引用，而 `resolve()` 每次决策现读、从不缓存——于是 `decide()` /
         # `gate_path()` / 各闸门在下一次判定时就用新值，不必重建任何对象、
@@ -4543,7 +3861,6 @@ def main():
         users = build_runtime()
         logger.info("[热重载] %d 用户已生效：%s", len(users),
                     "、".join(u["name"] for u in users))
-        # 特价订阅保存即触发（r319）：下轮扫描立跑发现，新配置马上见效
         rt["special_force"] = True
         # 同步 webui 的内存引用（否则状态页仍用启动时的旧用户配置）
         try:
@@ -4574,35 +3891,6 @@ def main():
                     _pc["breaker_base_s"], _pc["breaker_cap_s"])
         except Exception as e:
             logger.warning("[热重载] 节流参数更新失败: %s", e)
-        # 采集器**私有**节流实例（`crawlers/base.py::_pacing_ctx` /
-        # `crawlers/app_base.py::_pacing_ctx` 懒建那份）也要跟着刷：
-        # 并发/错峰/速率/熔断阈值都是 `parse_pacing` 的产物，而采集器拿不到
-        # `rt`，这份实例只在重建时重读配置——不刷它等于「界面说保存即生效、
-        # 实际要等下一轮重建实例」（复核 2026-11-06 第 5 条）。只刷**已经建过**
-        # 的实例，`refresh()` 只换阈值、保留熔断/令牌桶的既成状态。
-        # 边界如实写明：递进去的 cfg 与构造时同形（只有 `crawler:` 段），所以
-        # 静默窗/调度周期不在本实例可达范围——那两条由上面的
-        # `rt["pacing"].refresh(cfg)` 与调度器承接，热生效的也是那两份。
-        try:
-            from crawlers.base import pacing_cfg_for
-            _ccfg = dict((cfg.get("crawler") or {}))
-            _ccfg["user_data_dir"] = session_root
-            _ccfg["android"] = cfg.get("android") or {}
-            _hot_pcf = pacing_cfg_for(_ccfg)
-            _n_priv = 0
-            with crawler_cache_lock:
-                for _insts in crawler_cache.values():
-                    for _inst in _insts:
-                        _priv = getattr(_inst, "_pacing", None)
-                        if _priv is None:
-                            continue
-                        _priv.refresh(_hot_pcf)
-                        _n_priv += 1
-            if _n_priv:
-                logger.info("[热重载] 采集器私有节流实例已刷新 %d 份"
-                            "（速率/熔断/错峰/并发当场生效）", _n_priv)
-        except Exception as e:
-            logger.warning("[热重载] 采集器私有节流实例刷新失败: %s", e)
         # 调度周期热更新：interval 变化时重排调度器（无需重启）
         try:
             sc = (cfg.get("schedule") or {})
@@ -4631,7 +3919,6 @@ def main():
                                 new_hl)
         except Exception as e:
             logger.warning("[热重载] 爬虫缓存清理失败: %s", e)
-        # 采集代理变化 → 同律清缓存（r319：浏览器/httpx 出口随新代理）
         try:
             new_pxy = str((cfg.get("crawler") or {}).get(
                 "proxy", "") or "").strip()
@@ -4643,20 +3930,6 @@ def main():
                                 "重建", new_pxy or "直连")
         except Exception as e:
             logger.warning("[热重载] 代理热更新失败: %s", e)
-        # Android 通道变化 → 同律清缓存（r629：配置页刚勾上智行 App 时
-        # 缓存里已有该渠道实例，它是按启动时「android 为空」建的，会一直
-        # 报 runtime not ready: disabled，看起来就是「勾了也不跑」）
-        try:
-            new_and = dict(cfg.get("android") or {})
-            if new_and != rt.get("android", new_and):
-                rt["android"] = new_and
-                if rt.get("clear_crawlers"):
-                    rt["clear_crawlers"]()
-                    logger.info("[热重载] Android 通道配置已变更（%s），"
-                                "爬虫实例下轮重建",
-                                "启用" if new_and.get("enabled") else "关闭")
-        except Exception as e:
-            logger.warning("[热重载] Android 通道热更新失败: %s", e)
         # 控制台端口变化 → 原地重绑（响应送回后异步切换）
         try:
             new_port = int((cfg.get("web") or {}).get("port", 8765) or 8765)
@@ -4669,7 +3942,7 @@ def main():
             logger.warning("[热重载] 控制台端口切换失败: %s", e)
         return len(users)
 
-    sweep = make_sweep_job(cfg, rt, logger, storage, charts_fn)
+    sweep = make_sweep_job(cfg, rt, logger, storage)
 
     # ---------- 登录引导：--login 单家 / --setup-login 全部 ----------
     login_set = []
@@ -4748,7 +4021,6 @@ def main():
                       version=__version__, login_saved_cb=rt["clear_crawlers"])
             try:
                 from webui import _State as _WS
-                # 运行时容器挂接（r1063 T10）：「中断本轮」改的是 `rt` 上的
                 # `_round_gen`。T6 给 webui 留了「按任务回调闭包找 rt」的
                 # 兜底，那是在猜一条路径；主流程自己挂一次，中断就不再依赖
                 # 兜底（兜底保留，只作为未挂接时的最后手段）。
@@ -4763,12 +4035,8 @@ def main():
             rt["web_port"] = int((cfg.get("web") or {}).get("port", 8765))
             rt["headless"] = bool((cfg.get("crawler") or {}).get(
                 "headless", True))
-            # 采集代理启动态初值（热重载 diff 基准，r319）
             rt["proxy"] = str((cfg.get("crawler") or {}).get(
                 "proxy", "") or "").strip()
-            # Android 通道启动态初值（热重载 diff 基准，r629）
-            rt["android"] = dict(cfg.get("android") or {})
-            # 首次使用引导（r653）：没有航线时，用户双击打不开任何东西——
             # 只有一个黑窗口，不知道下一步做什么。主动拉起控制台，
             # 并在终端里写清「打开它 → 加航线 → 勾渠道 → 保存」。
             if not rt["users"]:
@@ -4776,13 +4044,9 @@ def main():
                 logger.info("=" * 52)
                 logger.info("首次使用：你的浏览器会自动打开配置页")
                 logger.info("  1) 在「用户与航线」里添加一条关注航线")
-                # 渠道名从单一事实源派生：新增 App 渠道时这句文案自动跟上
-                # （写死「含『智行 App』」在接入去哪儿后就不全了）。
-                from core.channels import APP_CHANNELS, CHANNEL_CN
-                _apps = "「%s」" % "」「".join(
-                    CHANNEL_CN[p] for p in APP_CHANNELS)
-                logger.info("  2) 勾选要用的渠道（App 渠道：%s 需先在"
-                            "「全局参数 · Android 真机通道」启用）", _apps)
+                from core.channels import CHANNEL_CN
+                logger.info("  2) 勾选要用的渠道：%s",
+                            "、".join(CHANNEL_CN[p] for p in CHANNEL_CN))
                 logger.info("  3) 点「保存并生效」，采集即刻开始")
                 logger.info("打不开就手动访问：%s", _url)
                 logger.info("=" * 52)
@@ -4800,7 +4064,6 @@ def main():
         interval = max(interval, 5)
     sched_state["interval_minutes"] = interval
     sched_state["jitter_minutes"] = jitter
-    # r1755：心跳文件——进程没了要能被外部（看门狗/用户）看见。
     _start_heartbeat(logger)
     logger.info("启动定时调度，每 %d 分钟一轮 (±%d 随机扰动)", interval, jitter)
     try:
@@ -4832,9 +4095,7 @@ def main():
 
 
 if __name__ == "__main__":
-    # 发行包是 PyInstaller 单文件，双击运行 = 一个控制台窗口。
-    # 旧写法 `main()` 一抛异常窗口立刻关闭，用户只看到浏览器
-    # 「无法连接服务器 127.0.0.1:8765」（GitHub issue #11 即此形态）：
+    # 旧写法 `main()` 一抛异常进程立刻退出，用户只看到浏览器
     # 没有任何线索说明是缺 config.yaml、端口被占、还是依赖缺失。
     # 这里把异常原样打出来并停住，让人能读到真正的原因。
     try:

@@ -22,20 +22,12 @@ from .challenge import ChallengeContext, install_navigation_guard
 from . import stealth_ext
 
 
-# 冻结态用 exe 所在目录：否则 user_data（登录态）会落进 _internal，
-# 用户找不到、升级即丢。与 main.py 同源（core.paths.app_root）。
-if getattr(sys, "frozen", False):
-    from core.paths import app_root as _app_root
-    _REPO_ROOT = _app_root()
-else:
-    _REPO_ROOT = os.path.dirname(
-        os.path.dirname(os.path.abspath(__file__)))
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _PROFILE_LOCKS = {}
 _PROFILE_LOCKS_GUARD = threading.Lock()
 
 # 链路闸门单次等待的**硬上限**（秒）。铁律 I6：本仓库每一处 sleep 都必须
 # 有累计上限——否则 `min_gap_s` 配大了、或链路桶里排着一队未消化的窗口，
-# 一次采集会被钉在纯空等上，后面的渠道整轮轮不到（qunar 曾累计空等
 # 2891 秒 = 48.6 分钟，就是这个形态）。超出的部分不补：宁可这一轮少等，
 # 也不拿别人的时间去赌一条链路的礼貌间隔。
 PATH_GATE_SLEEP_CAP_S = 15.0
@@ -72,23 +64,6 @@ def _dedupe_cookies(cookies):
         seen.add(key)
         out.append(c)
     return out
-
-
-def tap_design(dev, x, y):
-    """按**设计基准**(900×1600) 点击；设备没有该入口时退回 `tap()`。
-
-    为什么要有（r1263）：`tap_design/swipe_design` 只有 `AdbDevice` 实现，
-    测试里的假设备（鸭子类型）没有这两个方法 → 爬虫一调就 AttributeError。
-    这条兜底让"替代实现"也能跑，同时保留真实设备上的坐标换算。
-    """
-    fn = getattr(dev, "tap_design", None)
-    return fn(x, y) if callable(fn) else dev.tap(x, y)
-
-
-def swipe_design(dev, *args, **kwargs):
-    """按设计基准滑动；设备没有该入口时退回 `swipe()`。"""
-    fn = getattr(dev, "swipe_design", None)
-    return fn(*args, **kwargs) if callable(fn) else dev.swipe(*args, **kwargs)
 
 
 def cookies_or_empty(ctx, logger=None) -> list:
@@ -171,11 +146,9 @@ def kernel_major() -> int:
         return v
 
 
-# 移动档 UA（r1063 T25）：**必须与运行时同族**。运行时是 Playwright Chromium，
 # 旧值是一个 iPhone/Safari 的 UA——那会同时与 `navigator.userAgentData`、
 # `window.chrome`、`sec-ch-ua*` 三处矛盾（`python -m core.fp_audit` 报 high）。
 # 现在用 Android Chrome：引擎、UA-CH、TLS(chrome) 三处自洽。
-# 「这条通路的服务已经下线」的报文特征（r1063 T67）
 # 现场实证（去哪儿）：`服务调整通知：…网页版机票查询及预订服务已停止提供，请前往…App`
 SERVICE_CLOSED_MARKS = ("停止提供", "已停止服务", "服务已下线", "业务调整",
                         "请前往", "请下载")
@@ -185,7 +158,7 @@ def is_service_closed_body(bodies):
     """响应里是不是**明确写着"这条通路没了"**。返回 (bool, 依据片段)。
 
     为什么要与"被拦/改版"分开：被拦等一会儿可能好、改版能改解析；
-    **停服只能换通路**（换 App/换家）。判据只认明确字面，不做推测。
+    **停服只能换通路**（换家）。判据只认明确字面，不做推测。
     """
     for b in (bodies or ()):
         try:
@@ -196,7 +169,6 @@ def is_service_closed_body(bodies):
         if not t:
             continue
         hits = [m for m in SERVICE_CLOSED_MARKS if m in t]
-        # 至少两个特征同时出现才算（避免登录页"请下载 App"这类误判）
         if len(hits) >= 2 or "停止提供" in t:
             return True, t[:160]
     return False, ""
@@ -466,7 +438,6 @@ def stealth_replacements(fp: dict) -> dict:
     height = int(vp.get("height") or (844 if mobile else 900))
     seed = int((fp or {}).get("seed") or 0)
     if mobile:
-        # Android Chrome（r1063 T25）：与 MOBILE_UA 同族。旧值是 iPhone/Safari
         # 那一套（Apple vendor / iPhone platform / Apple GPU / 无 chrome /
         # 无 userAgentData），与 Chromium 运行时的能力面直接对不上——
         # 换掉 UA 却留这套，等于把矛盾从"UA 与引擎"搬到"页面与头"。
@@ -560,7 +531,6 @@ def profile_headers(fp: dict, extra=None) -> dict:
     out["User-Agent"] = ua
     out["Accept-Language"] = _accept_language(fp.get("locale"))
     # UA-CH 只在 UA 本身是 Chromium 系时才发（Safari/Firefox 档发了才是矛盾）。
-    # r1063 T25：**移动档同样要发**——Android Chrome 会发 sec-ch-ua*，
     # 缺了等于自曝"UA 被改写"，与 UA 里写着 Mobile Safari 一样致命。
     m = re.search(r"Chrome/(\d+)", ua)
     if m:
@@ -640,7 +610,6 @@ class BaseCrawler:
         self.paths = []
         self.last_path = ""
         self.last_status = ""
-        # r1063 T227：耗时兜底的**起点**。`path_note` 用"上一条记账至今"
         # 估算步耗时；没有起点时，每次抓取的第一条记账会是 0（实测 11 条里
         # 有 6 条 0，全是各实例的第一条）。
         try:
@@ -649,7 +618,6 @@ class BaseCrawler:
         except Exception:
             pass
 
-    # ---------- 分段计时（r1063 T77）----------
     # 只做观测：计时抛异常绝不影响采集。
     def timed(self, name: str):
         try:
@@ -669,7 +637,6 @@ class BaseCrawler:
                   http_status: int = 0, url: str = ""):
         if status not in self.PATH_STATUS:
             status = "error"
-        # 分段打点（r1063 T77）：上一条账到这一条账的间隔 = 上一步的耗时。
         try:
             import time as _pt
             _now = _pt.time()
@@ -679,7 +646,6 @@ class BaseCrawler:
             self._phase_prev = (str(path), _now)
         except Exception:
             pass
-        # r1063 T227：**耗时兜底**。显式 ms 优先；没给就用本实例上一条记账
         # 到这一条的间隔（同实例串行，≈ 这一步的耗时；含闸门等待）。
         # 与今天踩过的坑区分：那次是跨渠道用"相邻记录时间差"，把别的通路
         # 的时间算到自己头上——同实例内部没有这个问题。
@@ -705,7 +671,6 @@ class BaseCrawler:
                # 记录当时是 PC 还是 H5 身份：验证窗口必须复用同一条
                # 路径的 UA/视口，否则"换个身份去过验证"会制造新指纹。
                "mobile": bool(getattr(self, "use_mobile", False))}
-        # 请求 URL 入账（r396）：账本 request_url 列此前从没被写过
         # （实测 601/601 全空），"这条路径到底打了哪个地址"只能靠
         # 截图猜。由调用方显式传自己真实使用的 URL——不让本函数拿
         # `_last_page` 兜底，那可能是上一条路径遗留的页面（同一轮里
@@ -718,11 +683,9 @@ class BaseCrawler:
         self.paths.append(rec)
         self.last_path = rec["path"]
         self.last_status = rec["status"]
-        # 会话可用期（r1063 T93）：量化"登录后能用多久"
         try:
             from core import session_window as _sw
             from core.yield_stats import user_data_root as _udr
-            # 走**唯一口径**（r972）：config 显式值 > TM_USER_DATA_DIR > user_data
             _sw.note(_udr(self.config), self.name, rec["status"])
         except Exception:
             pass
@@ -731,7 +694,6 @@ class BaseCrawler:
         # 的统一落点，在这里补页面 URL（调用方没显式给 url 时才用页面
         # 兜底），截图仍由上下文收尾统一落盘。
         #
-        # **`soft_reject` 不算"被拦"**（2026-11-04）：它是"发了、对方软拒/
         # 限流"（去哪儿 1999 就是这一类），不是风控拦截。原来看起来一并
         # 记进 `last_block_url` → `debug/scene/*_block.txt` 越堆越多，
         # 实测 62 份里 **57 份其实是 1999 限流**，读起来像"被风控拦了 62 次"，
@@ -758,7 +720,6 @@ class BaseCrawler:
                 pass
         return rec
 
-    # ── 链路闸门（r1063 T8）：用某条通路之前先问一次 ──
     def _pacing_ctx(self):
         """本采集器的节流上下文（懒建一次，之后复用）。
 
@@ -871,7 +832,7 @@ class BaseCrawler:
         if wait > 0:
             _slp = min(wait, PATH_GATE_SLEEP_CAP_S)
             time.sleep(_slp)
-            self.note_wait(_slp)      # 记「在等」（r1063 T30）
+            self.note_wait(_slp)
         # 只有**这条通路真的要发一次请求**时才记账，且只记链路桶。
         # 旧签名（`record` 不吃 `channel=`）时**不记**：退回
         # `record(plat, path=path)` 会把渠道桶一起写，`per_minute` 当场
@@ -903,7 +864,6 @@ class BaseCrawler:
         from core.yield_stats import user_data_root
         self.user_data_root = os.path.abspath(
             os.path.join(_REPO_ROOT, user_data_root(config)))
-        # 可选本地代理（r319，如 Clash http://127.0.0.1:7897）：浏览器与
         # httpx 采集面统一走它，让出口 IP 可变（IP 级限流绕行）。注意
         # 国内站+境外出口=风控风险升档，建议国内直落节点或负载均衡组
         self.proxy: str = str(config.get("proxy", "") or "").strip()
@@ -922,7 +882,6 @@ class BaseCrawler:
             self.session_max_days = 0
         # 指纹一致性（默认开）：关掉它 = 保留 navigator.webdriver 等自动化标记
         self.stealth: bool = bool(config.get("stealth", True))
-        # 本渠道累计「等」了多少秒（r1063 T30）：闸门睡眠 + 渠道内部限速/退避。
         # 它与抓取耗时分开——「在等」和「在抓」是两种问题，优化手段不同。
         self.waited_s: float = 0.0
         # 登录窗口默认沿用该 profile 自己的 PC/H5 身份；只有显式开启
@@ -1045,7 +1004,6 @@ class BaseCrawler:
         # 只认渠道声明的登录凭证；RISK_COOKIES 里的统计/风控 Cookie
         # 未登录也在场，拿它们当判据会把掉登录状态覆盖进快照。
         # 同名还不够：空值/已过期的持久 Cookie 是残留，不是登录证据
-        # （2026-11-02 实测 QN1/cookie2 匿名就下发，曾导致登出态回写）。
         want = tuple(getattr(self, "AUTH_COOKIES", ()) or ())
         # 弹窗登录（Google/淘宝等第三方）的凭证未必落在主页 cookie 里，
         # 有的只写 localStorage。AUTH_STORAGE_KEYS 让渠道声明这部分键名，
@@ -1213,7 +1171,6 @@ class BaseCrawler:
         return cookies
 
     def _ua(self) -> str:
-        # 按渠道求值（r1063 T58）：界面上按渠道换 UA 要真的生效
         _mob = scoped_id("identity_headers.mobile_ua", self.name,
                          self.config.get("mobile_user_agent"))
         _desk = scoped_id("identity_headers.ua", self.name,
@@ -1223,7 +1180,6 @@ class BaseCrawler:
             return ua
         maj = kernel_major()
         if not maj:
-            # 记账（r1063 T60）：UA 里的 Chrome 主版本与真实内核不同步，本身就是
             # 一条高熵矛盾特征（UA-CH / 特性检测任一条都能看出来）。
             try:
                 from core import degraded as _dg
@@ -1345,7 +1301,6 @@ class BaseCrawler:
         （H5，默认 480×880）。H5 是手机页面，给手机比例窗口才点得到控件。
         任何非法配置都退回默认值——**这里抛异常等于弹不出窗**。
         """
-        # r1063 T181：端从**槽位**来（login_surface），没有才退回采集口径。
         # 反例（现场）：CtripCrawler.use_mobile=True 是采集走 m 站的意思，
         # 但它的 **PC 登录槽位**必须开桌面尺寸窗口，否则 passport 页面被裁。
         _surf = str(getattr(self, "login_surface", "") or "").lower()
@@ -1402,7 +1357,6 @@ class BaseCrawler:
             x, y = 40 + window_idx * 170, 24 + window_idx * 150
             launch_args = [f"--window-position={x},{y}"]
             if window_front:
-                # r1063 T140：登录窗口尺寸可配，且按端给默认值
                 # （PC 1280×900 够看表格；H5 480×880 是手机比例，点得到）
                 _w, _h = self.login_window_size()
                 try:
@@ -1419,7 +1373,6 @@ class BaseCrawler:
             # 与 STEALTH_JS 同一条开关，stealth=false 时零干预。
             launch_args += stealth_ext.launch_args(fp)
             # 可选启动参数（当前只有 channel）：单独走 `**_kw`；代理那行必须
-            # 保持原字面量——test_r319_proxy 用源码钉住它，防止有人顺手把
             # 「出口统一」删掉（那是 IP 级限流的唯一开关）。
             _kw = {}
             # 可选：用系统真 Chrome（crawler.browser_channel: chrome）。
@@ -1436,7 +1389,6 @@ class BaseCrawler:
                 timezone_id=fp["timezone"],
                 is_mobile=fp["is_mobile"],
                 has_touch=fp["has_touch"],
-                # 可选本地代理（r319）：全部渠道采集出口统一走它
                 proxy=({"server": fp["proxy"]} if fp["proxy"] else None),
                 args=launch_args + [
                     "--no-sandbox",
@@ -1461,7 +1413,6 @@ class BaseCrawler:
                         _js = _js + "\n" + _ext
                     ctx.add_init_script(_js)
                 except Exception as _ste:
-                    # 记账（r1063 T61）：伪装脚本没注进去 = **整个 stealth 失效**，
                     # 页面依旧是自动化特征。以前这里只有 pass。
                     try:
                         from core import degraded as _dg
@@ -1880,7 +1831,7 @@ class BaseCrawler:
     def _policy_gate(self, dim: str = "") -> bool:
         """采集入口的统一闸门。返回 False = 本轮不发请求。
 
-        只有 `riskscore` 到 `pause`/`human`/`rotate` 档才会关闸；**登录退避
+        只有 `riskscore` 到 `pause`/`human` 档才会关闸；**登录退避
         不关闸**（登录墙要如实记 `login` 并继续跑，由人过完再采），产量差也
         不关闸（真无票与风控无关）。关闸轮次**不计入爬取率**——它不是渠道
         的失败，是我们自己选择不打。
@@ -2037,7 +1988,6 @@ class BaseCrawler:
         """登录引导页 URL，被 --login 模式使用。"""
         raise NotImplementedError
 
-    # ---------- 国际支线公共能力（r325，INTL_DESIGN §1.2）----------
     def _stamp_intl(self, flights: list, fc: str, tc: str) -> None:
         """国际元素戳（就地）：intl=1（共享消费端国际档开关：价带
         宽带/免税垫/到达窗泛化/跨天扩档）+ 跨区时区对（两端偏移已知
@@ -2079,18 +2029,16 @@ class BaseCrawler:
         # 上一条查询的 page 不能留给本次截图/URL 兜底：httpx 直连路径
         # 不会 new_page，若不清空会把上一页截进本轮现场。
         self._last_page = None
-        # 统一策略闸门：只有 riskscore 到 human/rotate 档才关（长期姿态），
+        # 统一策略闸门：只有 riskscore 到 human 档才关（长期姿态），
         # 短时冷却仍归 ChannelBreaker（它拿得到 Retry-After）。关闸轮次
         # 不发请求、也不计入爬取率——那是我们选择不打，不是渠道失败。
         self.policy_blocked = False
-        # 维度（r1063 fix-wave 2）：闸门开关（`policy_gate.enabled`）可被
         # `渠道/维度` 层覆盖，所以这里把本次采集的维度递给它。口径与
         # `main._dim_of_query()` 同一句：挂了返程日 = 往返采集，否则明细。
         if not self._policy_gate(
                 dim="round_trip" if str(ret_date or "").strip() else "detail"):
             # 关闸 = 我方选择不打：必须留一条 `paced` 证据。否则主扫描会把
-            # 这轮当成「零行失败」——收益率记失败、渠道零数据哨累计、失败
-            # 换道还会换出去（与「能力边界不算断供」同一类：不是对方的拒绝）。
+            # 这轮当成「零行失败」——收益率记失败、渠道零数据哨累计。
             try:
                 _pst = str((getattr(self, "last_policy", None) or {})
                            .get("state") or "")
@@ -2102,7 +2050,6 @@ class BaseCrawler:
                 pass
             return []
         try:
-            # 域标记入日志（r415）：健康面板此前只能按厂商聚合，同一家
             # 的国内与国际混成一个数——实报同程 13%，而它国际窗历当天
             # 全成功、国内 H5 全绿，看不出「哪一端坏了」。日志文本是健康
             # 解析的唯一数据源，域必须写在行首标记里才分得开。
@@ -2139,7 +2086,7 @@ class BaseCrawler:
         """把本轮**已发生的事实**喂回策略层（推进状态机，不改本轮流程）。
 
         喂的是路径账本里真实记下的东西：HTTP 状态、软拒、挑战、登录墙。
-        不喂猜测值——策略层据此决定下一轮的姿态（停/降速/换身份）。
+        不喂猜测值——策略层据此决定下一轮的姿态（停/降速）。
         """
         try:
             codes = [int(p.get("http") or 0) for p in (self.paths or [])]
@@ -2159,7 +2106,6 @@ class BaseCrawler:
     PARSE_SCENE_KEEP = 10
     PARSE_SCENE_MAX_BYTES = 400_000
 
-    # ---------- 登录墙记忆（r1063 T69，通用）----------
     LOGIN_WALL_FILE = "login_wall.json"
     LOGIN_PROBE_S = 2 * 3600
 
@@ -2177,10 +2123,9 @@ class BaseCrawler:
 
     def mark_login_wall(self, detail: str = "") -> None:
         """记住"这家要登录"，落盘（跨进程）。登好后由 `clear_login_wall` 清掉。"""
-        # r1063 T127：登录墙/验证页要在面板「降级」里可见，否则只看到 0 条
         try:
             from core import degraded as _dg
-            _dg.note("app_risk_blocked", self.name, str(detail or "")[:110])
+            _dg.note("login_wall", self.name, str(detail or "")[:110])
         except Exception:
             pass
         try:
@@ -2223,7 +2168,6 @@ class BaseCrawler:
                 continue
         return True
 
-    # ---------- 通路停服（r1063 T68，通用）----------
     SERVICE_CLOSED_FILE = "service_closed.json"
     SERVICE_PROBE_S = 6 * 3600
 
@@ -2232,7 +2176,7 @@ class BaseCrawler:
         return str(_udr(self.config))
 
     def service_closed_path(self) -> str:
-        """停服记忆落盘位置（口径在 `core.service_state`，与 App 侧共用）。"""
+        """停服记忆落盘位置（口径在 `core.service_state`）。"""
         from core import service_state as _sst
         return _sst.path_for(self._sst_root(), self.name, "service_closed")
 
@@ -2373,7 +2317,7 @@ class BaseCrawler:
         链路的原生事实。
         """
         try:
-            # **归因缺口**（与 app_base 的 app-silent 对称）：既没出数、
+            # **归因缺口**：既没出数、
             # 又一条通路都没记时，`statuses_ok([])` 返回空 path，账本只会
             # 落成 `unknown` —— 报表上看得出「失败」却看不出卡在哪，
             # 与真风控混在同一个分母里。
@@ -2393,13 +2337,12 @@ class BaseCrawler:
                                           is_non_attempt)
             # 主动让位（配额/节流）**不算样本**：既不是成功也不是失败。
             # qunar 国际航线的配额让位原先被记成 soft_reject，账面成功率
-            # 只有 50%，看起来像被风控，实际是在守配额（2026-11-04）。
             if is_paced(self.paths):
                 return {"minutes": int(self.config.get("interval_minutes", 30)
                                        or 30), "factor": 1.0, "paced": True}
             # 非采集轮（不支持的通路 / 纯基础设施步骤）**不进样本**：
             # 把它算成"渠道失败"会让建议间隔和健康卡都指向错误结论
-            # ——实测 app_zhixing 数据通路 0.99，却被 snap-restore 的
+            # ——实测某渠道数据通路 0.99，却被 snap-restore 的
             # 266 条"0 行"拖到 0.59，于是建议间隔从 24 分钟涨到 45 分钟。
             if is_non_attempt(self.paths):
                 return {"minutes": int(self.config.get("interval_minutes", 30)
@@ -2413,14 +2356,11 @@ class BaseCrawler:
                 path = path or (self.last_path or "unknown")
             # 顺便记下主通路的**状态**：账本只累加 ok/fail 的话，
             # "确实没票(empty)"、"解析失败(error)"、"登录墙(login)"
-            # 会混成一个 fail 数字，处置方向完全不同（2026-11-05）。
             _pv = next((r for r in (self.paths or [])
                         if str(r.get("path") or "") == path), {})
             _st = str(_pv.get("status") or "")
-            # 原因原文一起进账（r1063 T75）：只留状态的话，"为什么失败"要靠翻日志
             led.note(self.name, path or "unknown", ok, rows=rows, status=_st,
                      detail=str(_pv.get("detail") or ""))
-            # 分段耗时也进账（r1063 T77）：只记成功率的话，"慢在哪一步"永远是谜
             try:
                 _ph = self.phases_timer().summary()
                 if _ph:
@@ -2484,7 +2424,6 @@ class BaseCrawler:
         换八个浏览器都没用（issue 原话）。失败时本方法不置位，异常照常
         冒泡，由调用方把「没开成」如实回给点击者。
         """
-        # r1063 T182：**槽位**的登录页优先（H5 槽位 → m 站）。
         # 以前这里只有 self.login_url()，而它返回的是渠道的 PC 登录页，
         # 于是 tuniu_h5 / ctrip_h5 都登在 PC 域上（H5 域拿不到 cookie）。
         url = (str(getattr(self, "login_url_override", "") or "")
@@ -2517,7 +2456,6 @@ class BaseCrawler:
                 last_snap = 0.0
                 while not done_evt.is_set():
                     if deadline and _t.time() >= deadline:
-                        # 超时但已拿到凭证：同样按「已存待验」处理（r1063 T103）
                         try:
                             _st = self._collect_state(ctx)
                             if _st and self._session_state_allowed(
@@ -2555,7 +2493,6 @@ class BaseCrawler:
                         except Exception:
                             pass
                         if _saved:
-                            # r1063 T103：**关窗但已拿到登录凭证 = 成功**。
                             # 用户的自然动作就是登完关窗；以前这里一律抛错，
                             # 于是界面显示"登录无效"，而 cookie 其实已经落盘。
                             # 标记"已存待验"，由 _verify_login_slot 真核验一次。

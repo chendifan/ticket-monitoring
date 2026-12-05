@@ -44,10 +44,7 @@ from .base import (BaseCrawler, iata2, iata3, profile_headers,
 from .challenge import blocked_signal, login_signal
 
 _RE_HHMM = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
-# 舱位订座码形态门（r329：段级订座码串「W-W」单字母连串——B 报告
 # 77/77 实证值域；int 旧舱等形态/小写一律不落防脏词面）
-# R4 族带数字形态（'R4-W'/'R4-X1'）漂移曾在案，裁决维持不采：出勤
-# 地板钉（test_r329_intl_fields 缺席 ≤40 带即哨）；翻身前提=价位带
 # 互锁+cabin 词面同现双证（qunar R2/R3/R4 同族先例验证形态）
 _RE_CABIN_CODE = re.compile(r"[A-Z](-[A-Z])*")
 
@@ -126,7 +123,6 @@ COOKIE_DOMAIN = ".tuniu.com"
 _FARE_FLOOR = 39
 _THIN_MAX = 3
 
-# 连续全败降载档（r306 观测：静默空响应形态无 179991 字面、
 # blocked=False，绕过风控判据后 5 圈×10 拍对每日期空转 ~110s、
 # 每轮 ~7.3min=轮距拉长主因）。连续 _LADDER_STRIKE 个查询全败后
 # 收紧为 1 圈×3 拍，任一成功复位全预算——降载档每轮仍探测（恢复
@@ -191,8 +187,8 @@ class TuniuCrawler(BaseCrawler):
     # 国际通道独立，不受该标记影响
     login_suspect = False
 
-    RATE_MAX = 3            # 兜底（r1063 T31 起走 `channel_rate.tuniu_rate_max`）
-    RATE_WINDOW = 600.0     # 兜底（r1063 T31 起走 `channel_rate.tuniu_window_s`）
+    RATE_MAX = 3
+    RATE_WINDOW = 600.0
 
     def _rate_limits(self) -> tuple:
         """(窗口内成功上限, 窗口秒数)：参数层优先、类属性兜底。
@@ -216,14 +212,12 @@ class TuniuCrawler(BaseCrawler):
 
     PC_URL_TPL = ("https://flight.tuniu.com/domestic/list/"
                   "{fc}_{tc}_ST_1_0_0/?start={date}")
-    # r1063 T146：国际 PC 列表页（用户实测可出价，与 domestic 对称）。
     # 单程 type=1；往返 type=2 需要 arrvDate。
     INTL_PC_URL_TPL = ("https://flight.tuniu.com/intl/list/"
                        "{fc}_{tc}_1_0_0?deptDate={date}&type=1&cabinClass=0")
     INTL_PC_URL_TPL_RT = ("https://flight.tuniu.com/intl/list/"
                           "{fc}_{tc}_1_0_0?deptDate={date}&type=2"
                           "&cabinClass=0&arrvDate={ret}")
-    # 途牛 PC 对远期日期更容易触发软风控（2026-11-02 用户实测）；PC 只查
     # 近 30 天，远日期交给 H5/API，避免用一次高风险请求换空结果。
     PC_MAX_AHEAD_DAYS = 30
 
@@ -262,7 +256,6 @@ class TuniuCrawler(BaseCrawler):
         # 用户同构部署=单实例等价进程生命周期；任一成功复位）。降载
         # 档判据按「查询」计数不按「圈」（单查询内 5 圈连败只计 1）
         self._fail_streak: int = 0
-        # 国际通道独立连败计数（r325）：国内登录墙（710114 账号态）
         # 与国际通道（systemId 63/错误族 710000）完全独立——共桶会让
         # 国内连败拖累国际健康的降载节奏
         self._fail_streak_intl: int = 0
@@ -275,7 +268,6 @@ class TuniuCrawler(BaseCrawler):
         self._saved_token_at: float = 0.0
 
     def login_url(self) -> str:
-        # 与登录卡单源：`www.tuniu.com` 在移动指纹下是 WAF 拦截页（r678
         # 实测 0 个输入控件），用户点「弹窗登录」永远登不进去。
         from core.login_slots import TUNIU_LOGIN_URL
         return TUNIU_LOGIN_URL
@@ -510,7 +502,6 @@ class TuniuCrawler(BaseCrawler):
             arr = str(it.get("arr") or "").strip()
             if not re.match(r"^\d{2}:\d{2}$", dep):
                 continue
-            # r763：到达时刻真实值带跨天后缀（同一份快照里 `12:20+0`，
             # 次日到达是 `+1`）。旧代码要求 `^\d{2}:\d{2}$` 同时命中它，
             # 于是 5 份真实快照 181/174/27/26/26 行**全部**被 continue 掉，
             # PC 通路一次都没出过数（路径账本 30 条记录全是 H5/API 即其
@@ -672,7 +663,6 @@ class TuniuCrawler(BaseCrawler):
         """周历兜底开关：`crawler.tuniu_week_calendar`（默认 true）。"""
         try:
             v = (self.config or {}).get("tuniu_week_calendar")
-            # 默认关闭（r1063 T154，同 ctrip/fliggy）：兜底会真的开浏览器
             return False if v is None else bool(v)
         except Exception:
             return True
@@ -750,7 +740,6 @@ class TuniuCrawler(BaseCrawler):
                 for date in dates:
                     url = self.intl_pc_url(fc, tc, date, ret_date)
                     try:
-                        # r1063 T147：国际页也会间歇性整页空白（国内实测
                         # 同一 URL 连续 5 次里 3 次正常）。空页就重载一次，
                         # 否则一次抽风就白丢一天的数据。
                         items = []
@@ -814,7 +803,6 @@ class TuniuCrawler(BaseCrawler):
                     url = self.PC_URL_TPL.format(fc=fc, tc=tc, date=date)
                     t0 = time.time()
                     try:
-                        # r764：PC 列表页会间歇性整页空白（实测同一 URL
                         # 连续 5 次里 3 次正常、2 次 body 为空；换一个
                         # context 又能出数）。等不到 `.J-flightlist` 就重载
                         # 一次——否则一次抽风就判本轮失败，把「站点偶发空页」
@@ -917,7 +905,6 @@ class TuniuCrawler(BaseCrawler):
                 "tokenKey": page_token or mtoken,
             }
             if back_date:
-                # r769：国内往返是**接口原生**的——第二段带真实返程日时，
                 # 服务端返回的每条 fare 价就是「去程+返程」总价。同一进程
                 # 交替对照实测定谳：209 个航班里 202 个精确满足
                 # B = A + 返程日反向单程最低价（B-A 中位数恰好 400，
@@ -996,7 +983,6 @@ class TuniuCrawler(BaseCrawler):
                 "任一成功自动复位全预算",
                 self._fail_streak, eff_a, eff_p)
         attempt = 0
-        # r1251：**单查询总耗时预算**。实测出现过一次 433 秒的单条请求
         # （14 条样本里 1 条，其余 23–31s）——那是"圈重试"磨到底，会把一轮的
         # 时间预算吃光。这里只加**墙钟上限**：不改圈数、不改间隔、不增频率，
         # 超预算就按失败面落账退出（失败快速分类止损，v2.1 §5.6 允许项）。
@@ -1039,10 +1025,8 @@ class TuniuCrawler(BaseCrawler):
                 return None
             time.sleep(self.backoff_s * (2 if blocked else 1))
 
-    # ───── 国际支线（r325，调研 _scratch/intl/report_tuniu.md）─────
     # 国际整条产品线跑在 m2015 老应用（seajs+zepto），与国内 SPA 完全
     # 分家：不同域名路径/systemId(63)/错误码族（710000=OK）——国内
-    # 710114 登录墙不连坐（2026-10-17 实测 7 查询全受理）。IATA3 直收
     # （route 校验 ^[A-Za-z]{3}-[A-Za-z]{3}$），无需内部 ID 映射。
     # token 门（非登录）：列表页隐藏域 GUID → Σ(charCode×(i+1)) 过程
     # 中 >80 则 -=80，三层混淆 JS 已还原并实测闭环
@@ -1233,7 +1217,6 @@ class TuniuCrawler(BaseCrawler):
         out: List[dict] = []
         if not isinstance(data, dict):
             return out
-        # 观察哨（r333 走查精化触发面）：行级营销载体成员=
         # promotionInfo/tagList/fPay 翻非空、isHighLight/isTop 翻
         # true——任一事件成员出现即按 labels 词面评估收编；
         # promotionInfoSet（恒 True 布尔）与顶层 promotionIcon
@@ -1261,18 +1244,15 @@ class TuniuCrawler(BaseCrawler):
             # 经停：stopCity 非空（模板「经停」标实证）；两者全空=直飞
             trans = str(it.get("transferCity") or "").strip()
             stops = str(it.get("stopCity") or "").strip()
-            # 共享：codeShare=执飞航班号串直落（r326 门型错配修复：
             # 真实值域 'MS917'×7 非布尔，旧 '1/TRUE/Y/T' 门恒假=共享
             # 信息 0/253 永久丢失），缺时 sAirComName 航司名兜底——
             # 国内 _parse_offers 同键同款直落
             _segs = it.get("segmentList") if isinstance(
                 it.get("segmentList"), list) else []
-            # r1235（重放）：API 形态 fareList[].filtered 与页面形态键名不同，
             # 这里取一份 filtered 兜底，避免整段字段在 API 路径上全空
             _flt = it.get("filtered") if isinstance(it.get("filtered"), dict) else {}
             _share = (str(it.get("codeShare") or "").strip()
                       or str(it.get("sAirComName") or "").strip())
-            # 中转停留 transMin 按段结构化真值（r326 增量：dump 61/62
             # 行可配对而库内 0/253）：段[0] 恒 '0'、段[i]=第 i 跳衔接
             # 停留；形状门=段数-1==转点数 且全数字（国内 transferPoints
             # 同门），求和落 layover + transInfo 真值源标（豁免族同标）
@@ -1287,7 +1267,6 @@ class TuniuCrawler(BaseCrawler):
             if (_segs and all(t.isdigit() for t in _tmins)
                     and len(_segs) - 1 == len(trans.split("|"))):
                 _lay = sum(int(t) for t in _tmins)
-            # 中转各段承运航司名（r329：airComName 段级 join「|」，仅
             # 中转行、非共享行落——qunar H5 carrierSimpleName 同门：共享
             # 信息由 shareCarrier 承载防两键同屏混淆；元素内部全角｜原样
             # 保留=航司集团多名内部标记，与段间半角分隔符有区分度）
@@ -1298,7 +1277,6 @@ class TuniuCrawler(BaseCrawler):
                     _air_names.append(_n)
             _share_air = ("|".join(_air_names)
                           if (trans and not _share and _air_names) else "")
-            # 机型体量/机型名：首个非空段（r329 段级补全：r328 seg0-only
             # 半落地——19/77 行 seg0 空而二段宽体有值，丢失面恰是长途
             # 宽体段；seg0 有值时渠道原序优先不倒挂）
             _psize = ""
@@ -1360,12 +1338,10 @@ class TuniuCrawler(BaseCrawler):
                 **({"shareCarrier": _share} if _share else {}),
                 # 中转各段承运航司名（上方预计算：仅中转行、非共享行落）
                 **({"shareAirline": _share_air} if _share_air else {}),
-                # 舱位订座码（r329：cabinClass 段级订座码串透明直落，不做
                 # 码→舱名映射——Q→公务/经济双值域实证弱配对=语义赌博
                 # 禁区；形态门防 int 旧舱等/小写脏词面）
                 **({"cabinCode": _s} if (_s := str(it.get("cabinClass") or "").strip())
                    and _RE_CABIN_CODE.fullmatch(_s) else {}),
-                # 机场 IATA 码（r329：段链首末段 dPortIataCode/
                 # aPortIataCode，iata3 门同国内 H1 三源同律）
                 **({"depAirportCode": _s}
                    if (_s := (iata3(((_segs or [{}])[0] or {}).get("dPortIataCode"))
@@ -1374,16 +1350,13 @@ class TuniuCrawler(BaseCrawler):
                    if (_s := (iata3(((_segs or [{}])[-1] or {}).get("aPortIataCode"))
                                           or iata3(_flt.get("aPortIataCode")))) else {}),
                 # 机型体量：首个非空段 craftWidthType（上方预计算：
-                # r329 段级补全，值域与国内同词面不变）
                 **({"planeSize": _psize} if _psize else {}),
                 # 中转停留分钟 + 真值源标（上方形状门求和）
                 **({"layover": _lay, "layoverSrc": "transInfo"}
                    if _lay else {}),
                 **(({"stopCitys": _st} if (_st := stops.replace("|", ";")) else {})),
             }
-            # 机型名：craftTypeDetail 主源（r326：dump 62/62 在场且
             # 更细'波音777-300ER'，旧源 craftTypeName 65% 且粗、恰在
-            # 新宽体机型上空），缺落旧源同槽兜底；r329 段级补全=
             # 首个非空段（上方预计算）
             if _ptype:
                 row["plane"] = _ptype
@@ -1398,12 +1371,10 @@ class TuniuCrawler(BaseCrawler):
                     dates: List[str],
                     ret_date: str = "") -> List[FlightPrice]:
         # ret_date 签名先收（fetch 调用形态 R15 往返一期已穿链，签名
-        # 缺参=每轮 TypeError 生产四连实锤）；RT 语义 v1 未接（同
         # ctrip intl 律：双段形态待登录取数定谳）
         """国际采集主路径（r325）：与国内 fetch 同构（圈重试/限速/
         明细最低价同源），价格恒含税口径。"""
         results: List[FlightPrice] = []
-        # 机场码→城市码归并（r334 案②）：tuniu dCityCode/aCityCode 只认
         # 城市码（PVG-CDG 与 SHA-CDG 探针多拍终态恒空、SHA-BKK 单拍
         # 出数；校准 R4x「acity=NRT 直传全窗零报价」同案）——纯机场码
         # 航线（PVG-CDG/LAX/DXB/SFO、SHA-NRT/LHR/JFK/YYZ）配线即死
@@ -1411,11 +1382,9 @@ class TuniuCrawler(BaseCrawler):
         # （fliggy:341/ctrip:196/tongcheng:151）；落库保持配置原码。
         fc = airport_city_code(from_city.upper())
         tc = airport_city_code(to_city.upper())
-        # 链路闸门（r1063 T8）：国际只有这条 H5/API 接口通路，被策略停用
         # 时如实返回空（本轮这一天不采），不伪造行、不记失败。
         if not self.path_gate("H5/API", "intl"):
             return results
-        # r1063 T144：国际走 H5 面，优先用 H5 槽位自己的会话（双端登录才有效）
         for date in dates:
             t_h5 = time.time()
             self._last_challenge_intl = None
@@ -1586,7 +1555,6 @@ class TuniuCrawler(BaseCrawler):
         fc0, tc0 = (airport_city_code(from_city.upper()),
                     airport_city_code(to_city.upper()))
         results: List[FlightPrice] = []
-        # 链路闸门（r1063 T8）：国际往返这条通路被策略停用时如实返回空
         # （一条请求都不发，也不拿单段价冒充往返总价）。
         if not self.path_gate("往返", "intl"):
             return results
@@ -1710,7 +1678,6 @@ class TuniuCrawler(BaseCrawler):
         if ret_date and is_intl_route(from_city, to_city):
             return self._fetch_intl_rt(from_city, to_city, dates, ret_date)
         if is_intl_route(from_city, to_city):
-            # r1063 T146：国际先走 **PC 页**（独立通路，用户实测可出价），
             # 没拿到行的日期再交 H5/API 接口（后者常吃 710114 登录门）。
             got: List[FlightPrice] = []
             remain = list(dates)
@@ -1738,9 +1705,6 @@ class TuniuCrawler(BaseCrawler):
         fc, tc = airport_city_code(from_city.upper()), airport_city_code(to_city.upper())
         pc_map = {}
         h5_token = ""
-        # r760：PC 列表**始终先跑**。此前是「拿得到页面 tokenKey 就跳过 PC」，
-        # 而国内 listFlight 从 2026-10 起对**任何**请求（含 m 站页面自己发的
-        # 那条）都回 710114「请登录」——r742 在真浏览器里抓到了站点自身的
         # 请求，同一个 710114。于是「拿得到 token」反而把唯一能出数的 PC
         # 列表绕过去了，最终把一次成功的采集记成 login（用户登录也救不回
         # 来）。token 仍然拿，但只在 PC 没有明细时给接口用。
@@ -1751,7 +1715,6 @@ class TuniuCrawler(BaseCrawler):
                     "PC", "unsupported", date=_far_pc[0],
                     detail="距今天 >%d 天的 PC 不查（风控），远日期走 H5/API"
                            % self.PC_MAX_AHEAD_DAYS)
-            # 链路闸门（r1063 T8）：PC 列表被策略停用/冷却时**只跳过它**
             # ——pc_map 保持空，全部日期照常走下面的 H5/API，不中断查询
             # （PC 可见窗口重试同属 PC 这条通路，一并跳过）。
             _pc_ok = self.path_gate("PC", "domestic")
@@ -1794,7 +1757,6 @@ class TuniuCrawler(BaseCrawler):
                 h5_token = self._saved_page_token(fc, tc, dates[0])
             except Exception:
                 h5_token = ""
-        # PC 行**先发布**（复核 2026-11-06 Critical）：这段与 H5/API 的
         # 闸门无关——PC 的账已经记过 `PC/ok`（见上面 `_fetch_pc_dom`），
         # 闸门停的是另一条路，不许把它的行一起扔掉。原先闸门加在下面那个
         # 循环头上，而那个循环同时是 pc_map 唯一的发布点，于是
@@ -1821,7 +1783,6 @@ class TuniuCrawler(BaseCrawler):
         h5_dates = [d for d in dates if not (pc_map.get(d) or [])]
         if not h5_dates:
             return results
-        # 链路闸门（r1063 T8）：H5/API 通路被策略停用/冷却时只交出**上面
         # 已发布的 PC 行**，不把整条查询判死。往返档的作用域是
         # `round_trip`，于是「停单程 H5」不会顺手把往返也停掉。
         if not self.path_gate("H5/API",
@@ -1858,7 +1819,6 @@ class TuniuCrawler(BaseCrawler):
                 if ret_date:
                     # 往返行的 price 是**渠道自算的往返总价**，不是去程价。
                     # 行级标记写进 extra，让明细/对比/推送都能看出口径
-                    # （r769 判据：B = A + 返程日反向单程最低价，209 个
                     # 航班里 202 个精确成立，B-A 中位数恰为该最低价）。
                     flights = [dict(f, tripType="RT", backDate=ret_date)
                                for f in flights]
@@ -1881,14 +1841,12 @@ class TuniuCrawler(BaseCrawler):
                                  len(flights), n_d, len(flights) - n_d)
             else:
                 self.logger.warning("[tuniu] %s 未解析到价格", date)
-                # 有响应但解析不出价（r403）：可能是改版打穿键义，也可能
                 # 是真无票；没有"明确无票"措辞时不断言无票。empty 会让
                 # 读者停止关注，error 会让人去看现场——后者才是事实。
                 self.path_note("H5/API", "error", date=date,
                                detail="接口有响应但未解析出价格",
                                ms=int((time.time() - t_h5) * 1000))
             self._sleep()
-        # r1063 T149：列表与接口都没数的日期，用顶部「周低价日历」兜底
         _have = {str(getattr(r, "depart_date", "")) for r in results}
         _still = [d for d in dates if d not in _have]
         if _still and self._week_calendar_enabled():
@@ -1936,7 +1894,6 @@ class TuniuCrawler(BaseCrawler):
                            detail="国际无官方低价日历（不拿榜单冒充）")
             return []
         anchor = str(departure_date or _dtm.date.today().isoformat())[:10]
-        # 链路闸门（r1063 T8）：日历这条通路被策略停用时如实返回空
         # ——日历价是独立发现源，停它不影响明细采集。
         if not self.path_gate("日历", "calendar"):
             return []
@@ -1955,7 +1912,6 @@ class TuniuCrawler(BaseCrawler):
     @staticmethod
     def _to_price(v: Any) -> Optional[float]:
         # 价格带 300–50000 与其余四渠道对齐（补下限：单渠道
-        # 零下限曾让改版键义漂移出的小数/异常值直入渠道最低价对比）
         try:
             f = float(v)
             return f if PRICE_MIN <= f <= PRICE_MAX else None
@@ -2122,8 +2078,6 @@ class TuniuCrawler(BaseCrawler):
         entry = fol.get(flight_nos_str)
         if not isinstance(entry, dict):
             return None
-        # 观察哨（r333 走查：出勤零=守卫蕴含零非断链）：同条目并列
-        # 键 transitService（r333 语料 3 条合格段链值域恒 []）——
         # 翻身条件=「多段条目在场且 transitService 非 []」，届时按
         # flightnorm transitServiceLabel 兜底族评估「中转服务承诺」
         # 词面（对齐 tongcheng fwbqs「第N程：免费上网」出口位）。
@@ -2204,7 +2158,6 @@ class TuniuCrawler(BaseCrawler):
             "dep_date": dep_date,
             "arr_date": arr_date,
             "flight_time": flight_time,
-            # 舱位/黑卡/公务价随选中价政策（与直飞同管道，r222 串舱
             # 防线复用；cabin_clean 清污门同门生效）
             "cabin": cabin_clean(
                 {"cabin": (fare_cab
@@ -2253,7 +2206,6 @@ class TuniuCrawler(BaseCrawler):
             return []
         data = raw.get("data", raw) or {}
         fare_list = data.get("fareList") or []
-        # 观察哨（r323 渠道调研）：fareList[].copyLowestFlag 新槽位
         # （2027 档 dump 19/19 恒 False，更早代无此键）——「渠道标记
         # 最低价」嫌疑（键名推断，无报文词面，采了即口径赌博）。翻
         # True 即事件：随全量键 diff 复验其值域与行价关系后再议采集
@@ -2303,9 +2255,7 @@ class TuniuCrawler(BaseCrawler):
                 "dep_date": detail.get("departureDate"),
                 "arr_date": detail.get("arrivalDate"),
                 "flight_time": detail.get("flightTime"),
-                # 舱位在 fare 层且随选中价政策配对（r222 串舱修复：舱名
                 # 取 _adt_fare 胜出政策的 cabinTypeName，跨政策借名即
-                # 串舱；detail.cabinTypeName 恒缺〔DB 实锤 100% 空〕，
                 # 旧顶层形态走 fare 级兼容回退，两层皆无宁缺勿错）。
                 # 写入端再过 cabin_clean 清污门（与消费端同判据单源）：
                 # 渠道会把低价政策标成高档舱名（DB 近 7 天 cabin=公务舱
@@ -2354,13 +2304,11 @@ class TuniuCrawler(BaseCrawler):
                 # （sAirComName 航司名兜底合并至下方 shareCarrier）
                 # 历史平均延误（分钟）：字符串形态 "29"/""（键在场 46/46、
                 # 可转数字 28/46），仅数字转 int；无值/非数字不落键
-                # （空串占位曾达生产 44.2%——消费端 None/缺键等价，
                 # 哨兵出勤统计不变，纯 DB 卫生）
                 **({"avgDelay": int(str(detail["avgDelayTime"]).strip())}
                    if str(detail.get("avgDelayTime") or "")
                    .strip().isdigit() else {}),
                 # 机龄原始串（"6.3"，28/46），协议要求保留原始形态不转数值；
-                # 无值不落键（空串占位曾 42% 平铺——缺席与空串消费端
                 # 等价，载荷卫生 avgDelay/discount 同族）
                 **({"planeAge": _pa} if (_pa := str(detail.get("flightYear")
                                                   or "").strip()) else {}),
@@ -2368,16 +2316,12 @@ class TuniuCrawler(BaseCrawler):
                 # 大/中/小，仅「大」落「宽体机」——craftTypeName 今日
                 # 「波音737-800」无大小后缀，机型大小信息仅此键有；
                 # 中/小不落（宽体=静音/宽敞正决策信号，反向词是噪音）；
-                # 无值不落键（r241 残留族收口，offer 层与行层透传各自成立）
                 **(({"labels": _lb}
                     if (_lb := ("宽体机" if str(detail.get("planeModelName")
                                                 or "").strip() == "大"
                                else "")) else {})),
                 # 机型体量结构化键（大/中/小 → 「大型机…」，与
                 # fliggy/qunar PC 同键同值域；「宽体机」labels 是展示词
-                # 保留双通道）；无值不落键（r241 残留族收口）。
-                # 观察哨 W-T1（r268 渠道调研）：同层新槽位 crowdTagName
-                # 前提更新（r324 渠道调研最新代叶清点）：键级缺席（非
                 # 恒空值）——触发条件相应改「键回归且带非空词面」即
                 # 复核（labels 同出口收，词面进白名单判据照走）；键
                 # 回归空值与带值是两种事件，届时分别复核
@@ -2411,7 +2355,6 @@ class TuniuCrawler(BaseCrawler):
                 # 折扣：与所选价同一 ADT breakdown 配对（"6.7折"/"全价"，
                 # ADT 有值 64/77），_adt_fare 已过滤 "0" 占位
             }
-            # discount 无值不落键（avgDelay 同族键卫生：空串占位曾达
             # 生产现窗 5.7%，消费端 None/空串等价、出勤统计不虚高）
             if fare_disc:
                 offer["discount"] = fare_disc
@@ -2473,7 +2416,6 @@ class TuniuCrawler(BaseCrawler):
                 "arrTime": arr_t,
                 "depDate": dep_d,
                 "arrDate": arr_d,
-                # 「属性不适用即落空串」残留族无值不落键（r241 观测
                 # 立案 8 键收口；transCity 中转标记/crossDayDesc 跨天
                 # 标识有值照落）
                 # transCity：拼装中转行透传真城市名（跨渠道协议=
@@ -2493,23 +2435,16 @@ class TuniuCrawler(BaseCrawler):
                    if o.get("bizPrice") else {}),
                 "plane": str(o.get("craftTypeName") or "").split("（")[0]
                           .split("(")[0].strip(),
-                # meal 无值不落键（r311 同族残留收口：五渠道 meal 平铺
                 # 末位；「无餐」词面是有值形态照落。备案：同行 plane
-                # 仍平铺，断供期无观测窗实证，r311_recon_A 备案复供后议）
                 **({"meal": _tn_meal}
                    if (_tn_meal := str(o.get("mealName") or "").strip())
                    else {}),
                 # 无值不落键（avgDelay/discount 同族律：渠道占位「20%」
-                # 与无值经 _prate 置空后，空串键曾达生产 20.2% 常态化）
                 **({"prate": _prt}
                    if (_prt := _prate(o.get("onTimeRate"))) else {}),
                 # 经停决策字段：stopPoints 实报为 dict 列表（debug dump
-                # 实锤 {"airPortCode":"NNY","cityName":"南阳","duration":
-                # "50"}），曾按 isinstance(x,str) 过滤全滤空——经停班被
                 # 当直飞入库，徽标/经停哪、停多久全丢；三键无值不落
-                # （r241 残留族收口，stopCitys/stopTime/stopWin 同源同门）。
                 # 观察哨（stopPoints[].airPortName 机场全名）：低值不采
-                # 备案（r338 值域精化：机场名与城市名字面可派生率
                 # 10/17——「姜营机场/南阳」等 7 处机场名不含城市字面，
                 # 旧「恒可派生」前提字面已破；但 cityName↔airPortName
                 # 城市归属 0 例不一致，且「经停哪里」已由 stopCitys
@@ -2539,22 +2474,16 @@ class TuniuCrawler(BaseCrawler):
                 **(({"shareCarrier": _shc}
                     if (_shc := str(o.get("shareCarrier") or "").strip())
                     else {})),
-                # 决策字段必须随 offer 透传（教训两次在案）：航司二字码/
                 # 公布运价同律，漏带即行级恒空
                 "airlineCode": str(o.get("airlineCode") or "").strip(),
                 **({"stdFare": float(o["stdFare"])}
                    if o.get("stdFare") else {}),
-                # 无值不落键（同 detail 层：空串占位曾达生产 44.2%）
                 **({"avgDelay": o["avgDelay"]}
                    if isinstance(o.get("avgDelay"), int) else {}),
                 **({"planeAge": o["planeAge"]} if o.get("planeAge") else {}),
                 # 无值不落键（detail 层同律：空串占位不落）
                 **({"discount": o["discount"]} if o.get("discount") else {}),
-                # 五键透传：labels 曾在 offer 层算好但此处漏带
-                # ——「决策字段必须随 offer 透传」教训重演（注释
-                # 在案），DB 实锤全库 labels 键存在率 0%（宽体机功能
                 # 空转根因）；其余为机场名/机型体量/舱位代码新键；
-                # labels/planeSize 无值不落键（r241 残留族收口，
                 # offer 层同门）
                 **(({"labels": _lbo}
                     if (_lbo := str(o.get("labels") or "").strip())
@@ -2565,7 +2494,6 @@ class TuniuCrawler(BaseCrawler):
                 "depAirport": str(o.get("depAirport") or "").strip(),
                 "arrAirport": str(o.get("arrAirport") or "").strip(),
                 # H1 透传（offer 层已守卫；「决策字段必须随
-                # offer 透传」教训 / 两次在案）
                 "depAirportCode": str(o.get("depAirportCode") or "").strip(),
                 "arrAirportCode": str(o.get("arrAirportCode") or "").strip(),
                 "cabinCode": str(o.get("cabinCode") or "").strip(),
@@ -2575,7 +2503,6 @@ class TuniuCrawler(BaseCrawler):
                 row["childPrice"] = o["childPrice"]
             if isinstance(o.get("infantPrice"), (int, float)):
                 row["infantPrice"] = o["infantPrice"]
-            # layover 透传（卫生同律）：航班级固定键曾对恒空
             # 源每行落 ""（detail.duration 键级消失 12 天 ~8 万行 0 非
             # 空）——有值才落，防恒空键堆 extra；渠道恢复在场自动回归。
             # layoverSrc 源标随 layover 同行透传（Soldier Major-2：

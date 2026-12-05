@@ -35,11 +35,9 @@ def _yuan(v):
 
 # mtop 会在**响应体**里拒绝，HTTP 仍然是 200：
 #   ret=["FAIL_SYS_USER_VALIDATE","RGV587_ERROR::SM::哎哟喂,被挤爆啦,请稍后重试"]
-# data 里没有 items，只有一个指向验证页的 url。r794 实测：搜索发出去了、
 # 十几条 listingsearch 全是这种，页面同时跳到了结果壳页 —— 只看页面
 # 正文什么都看不出来，账本当时把它记成「解析 0 行」，等于把风控说成解析问题。
 #
-# r795 **推翻「需要人工验证」这个结论**：文案是「被挤爆啦,请稍后重试」，
 # 是**限流**不是验证墙。冷却 50 分钟后单次请求 4 条响应全部
 # `SUCCESS::调用成功`、正常出数（9C8929 ¥400 SHA→CAN），账本 status=ok。
 # 上一轮的 blocked 是我在 30 分钟内连打十几次自己打爆的配额。
@@ -175,7 +173,6 @@ class FliggyH5Crawler(BaseCrawler):
     # 新首页的促销模块（`flight-onsale-od-select-od-text`）也有
     # 「北京」这类同名文本且排在结果行之前；点它什么都不会发生，
     # 但函数照样 return True —— 于是表单城市没变、搜索请求带着
-    # 原航线发出去、解析按目标航线过滤后 0 行（r794 实测）。
     _PICK_ROW_JS = """(t)=>{
       const list=[...document.querySelectorAll(
         '[class*="flight-city-picker-search-line-item-name-wrapper"]')]
@@ -220,7 +217,6 @@ class FliggyH5Crawler(BaseCrawler):
     def _trigger_search(self, page) -> bool:
         # 点「搜索机票」会把整个页面导航到结果页；如果点击在 evaluate
         # 往返期间就把上下文带走，会抛 `Execution context was destroyed`。
-        # 那不是失败——恰恰说明搜索已经发起（r794 实测）。
         try:
             return bool(page.evaluate("""()=>{
               const els=[...document.querySelectorAll('*')]
@@ -235,8 +231,6 @@ class FliggyH5Crawler(BaseCrawler):
     def _select_date(self, page, date: str) -> bool:
         """点日历里的目标日；**必须能跨月**。
 
-        实测（2026-11-01 探针）：日历把所有月份都渲染在同一条纵向列表里，
-        每月一个 `.month-header-text`（文案 `YYYY-MM`，2026-11 → 2027-06
         依次排下来）。原实现只点「当前可见月里文字等于 day 的第一个元素」：
         目标 2027-01-30 时它点到的是 **11 月的 30 日**，随后校验月份不符 →
         记「日期选择未匹配」，等于 90 天外的日期根本选不了。
@@ -333,7 +327,6 @@ class FliggyH5Crawler(BaseCrawler):
                 if not self._pick_city(page, 1, want_arr):
                     self._pick_failed = "到达城市未选中 %s" % want_arr
                     return []
-                # 点击返回 True 不等于表单真的变了（r794：旧判据点中首页
                 # 促销块的同名文本）。发请求前用表单读数复核，否则会把
                 # 原航线的结果按目标航线解析成 0 行，还记成「无响应」。
                 now = (self._read_form(page).get("cities") or [])
@@ -343,7 +336,6 @@ class FliggyH5Crawler(BaseCrawler):
             # 前面两条分支原来都不点搜索：航线不匹配时选完城市直接返回，
             # 一次 listingsearch 都没发出，账本却记「无 listingsearch 响应」。
             self._trigger_search(page)
-            # 首页会**自动重放上一次搜索**（r794 实测 +3.9s 就到了一条
             # 与本次无关航线的 listingsearch）。旧循环 `while ... not
             # payloads` 只要 buffer 非空就立刻退出，于是把上一条航线的
             # 结果按本次航线过滤，稳定得到 0 行。改成增量解析 + 等真实
@@ -397,7 +389,7 @@ class FliggyH5Crawler(BaseCrawler):
     def fetch(self, from_city: str, to_city: str, dates: List[str],
               ret_date: str = "") -> List[FlightPrice]:
         self.path_reset()
-        # 往返诚实（与 ctrip / tuniu / App 渠道同律）：淘宝 H5 这条通路
+        # 往返诚实（与 ctrip / tuniu 同律）：淘宝 H5 这条通路
         # 只做单程。此前签名收了 ret_date 却**一次都没用**——传返程日照样
         # 跑单程，返回的 price 是单程价，下游会把单程价当往返总价入库，
         # 推送与走势据此出现凭空价差。不发单程查询，直接 unsupported。
@@ -430,11 +422,8 @@ class FliggyH5Crawler(BaseCrawler):
                                detail=str(e)[:140],
                                ms=int((time.time() - t0) * 1000))
                 continue
-            # 末位兜底不是 empty（r405）：走到这里说明既没拿到行，也没有
             # 登录/验证页证据。detail 会区分「有响应但解析 0 行」与
             # 「连响应都没等到」——后者是没拿到东西，前者说明解析契约
-            # 对不上。记 empty 会让读者相信真没票而停止关注（r398b/
-            # r400/r401/r402/r403 同一类）；记 error 才可查、可重试。
             status = ("ok" if rows else
                       ("login" if getattr(self, "_last_login", False) else
                        ("blocked" if getattr(self, "_last_blocked", False) else

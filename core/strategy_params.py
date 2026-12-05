@@ -21,7 +21,6 @@
 本模块**只缓存声明**（`Param` 索引，来自不可变的 `STRATEGIES`），**从不缓存
 值**：热链路的正确性靠这一点。消费方（`core/policy.py` 起）因此必须**在决策
 那一刻**调 `resolve()`，不许把结果抄进实例属性或模块常量——门禁
-`tests/test_r1063_policy_params_equivalent.py` 用「改配置后再 `decide()` 同一个
 引擎对象」钉这条（旧断言是扫源码找 `self._pace =`，两个标识符根本不存在，
 用例恒真，已撤）。
 
@@ -44,8 +43,6 @@
 未知渠道/维度/链路、整块不是字典、槽值不是字典、pid 不在策略目录里——**一律
 抛 `ValueError`**（`parse_override_key` / `set_config`），绝不静默丢弃：静默丢弃
 的覆盖项让用户以为「我配了」，实际什么都没发生，比缺一个功能更难查
-（`SPEC:1664`）。整块类型也会查：`strategy_overrides: [...]` 曾经被当成「没有
-覆盖」静默放过，那是同一类缺陷（复核 2026-11-06 指出）。
 
 三条边界（写在这里，免得后面有人「顺手补全」）
 ----------------------------------------------
@@ -58,7 +55,6 @@
    `{渠道: 分钟}` 映射、`crawler.proxy_map` 是映射、`crawler.warmup.platforms`
    是列表），`_to_kind` 宁可原样返回也不把字典变成字符串——那会把配置改成
    一句 `"{'ctrip': 30}"` 的废话，属于最难复原的一种破坏。这三种键的
-   `kind` 现在如实登记为 `map` / `map` / `list`（r1063 T3 修正），容器值一律
    **原样透传**：不转、不夹取、不改写。
 """
 from __future__ import annotations
@@ -77,7 +73,7 @@ OVERRIDE_CFG = "crawler.strategy_overrides"
 SOURCES = ("default", "global", "channel", "dimension", "path")
 
 # 渠道段合法值：与 core/channels.py 同一份清单（不许在本模块另写一份）
-PLATS: Tuple[str, ...] = tuple(channels.BROWSER_CHANNELS) + tuple(channels.APP_CHANNELS)
+PLATS: Tuple[str, ...] = tuple(channels.BROWSER_CHANNELS)
 
 _MISSING = object()
 
@@ -213,12 +209,10 @@ def _validate_overrides(cfg: dict) -> None:
 # ---------------------------------------------------------------- 作用域键
 
 def _path_ok(path: str) -> bool:
-    """链路段是否已知：`PATH_CN` 的键里含模板（`app-city-%s`），按前缀认。
+    """链路段是否已知：只认 `PATH_CN` 的键（含 `%s` 模板的按前缀认）。
 
-    **模板前缀必须吃掉整段**：`app-city-bjs` 认得（模板的 `%s` 就是 `bjs`），
-    但 `app-city-bjs/x` 不认——它多带了一段 `/x`，装载时能过、求值时永远匹配
-    不上 `PATH_CN` 里的任何通路名，于是覆盖项「配了不生效」（复核 2026-11-06
-    指出的 `app-city-*` 漏洞）。字面量键（如 `H5/API`）不受这条限制：它自己
+    **模板前缀必须吃掉整段**：模板键认得，但多带一段 `/x` 的不认——它装载时
+    能过、求值时永远匹配不上。字面量键（如 `H5/API`）不受这条限制：它自己
     就含 `/`，走第一个分支。
     """
     if path in channels.PATH_CN:
@@ -238,7 +232,6 @@ def parse_override_key(key: str) -> Tuple[str, str, str]:
     **分隔符最多切两刀**（`split("/", 2)`）：渠道段与维度段永不含 `/`，而链路
     段可能含——`core/channels.py` 里就有真实通路 id `H5/API`（账本里跑了
     30+ 次的生产通路）。按固定三段切会把它判成四段、当场拒掉，于是这条通路
-    永远配不上覆盖（复核裁决 2026-11-06）。
 
     任何一段不认识都抛 `ValueError`——覆盖项不许被静默丢弃。
     """
@@ -252,7 +245,7 @@ def parse_override_key(key: str) -> Tuple[str, str, str]:
     path = segs[2] if len(segs) > 2 else ""
     if plat not in PLATS:
         raise ValueError("覆盖键 %r 的渠道段 %r 不认识（只认 core/channels.py 的 "
-                         "BROWSER_CHANNELS + APP_CHANNELS：%s）"
+ "BROWSER_CHANNELS：%s）"
                          % (key, plat, "、".join(PLATS)))
     if dim and dim not in channels.DIMENSIONS:
         raise ValueError("覆盖键 %r 的维度段 %r 不认识（只认 %s）"
@@ -262,7 +255,7 @@ def parse_override_key(key: str) -> Tuple[str, str, str]:
                          "两段式的「渠道/链路」不存在" % (key,))
     if path and not _path_ok(path):
         raise ValueError("覆盖键 %r 的链路段 %r 不认识（只认 core/channels.py "
-                         "PATH_CN 里的通路名，如 PC/H5/日历/H5\\/API/app-list）"
+                         "PATH_CN 里的通路名，如 PC/H5/日历/H5/API）"
                          % (key, path))
     return plat, dim, path
 
@@ -451,9 +444,8 @@ def resolve(pid: str, *, plat: str = "", dim: str = "",
 # 策略开关（`<sid>.enabled`）的读法：`resolve()` 之上的**薄**一层，只多两件事
 # ——把「读不懂的值」按开启留痕、给「本来就写在 cfg 里」的老开关一个兜底值。
 #
-# 为什么读点搬到这一层（r1063 fix-wave 2）：消费方不止一处——节流/熔断在
 # `core/pacing.py`，统一闸门在两个采集器基类（`crawlers/base.py`、
-# `crawlers/app_base.py`）。跨模块 import 一个下划线名等于把「私有」当装饰；
+# `crawlers/base.py`）。跨模块 import 一个下划线名等于把「私有」当装饰；
 # 而契约的「可开启」轴认的正是「pid 作为实参交给一个能走到 `resolve(` 的
 # 函数」——公开名让这条判据读得懂，也让下一个接线的人找得到唯一读法。
 #
@@ -464,7 +456,6 @@ def resolve(pid: str, *, plat: str = "", dim: str = "",
 #   3. **每次决策现读**，绝不缓存成实例属性：热改配置下一次决策就生效。
 
 # 布尔词表：手写 config.yaml 里 `enabled: "false"`（带引号）是**字符串**，
-# `bool("false")` 是 True —— 开关会静默失效（r519 实测三处全中）。
 # 只有这一份：`core/pacing.py` 的 `_path_enabled()` 绑的是同一批对象。
 TRUE_WORDS = ("1", "true", "yes", "on", "y", "是", "开")
 FALSE_WORDS = ("0", "false", "no", "off", "n", "否", "关")

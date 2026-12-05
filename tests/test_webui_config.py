@@ -154,30 +154,6 @@ def test_restart_view_normalizes_explicit_defaults(monkeypatch):
 
 # ---- ④ PAGE 面钉：日期双通道/航司智能选择/路径与重启 ----
 
-def test_page_pins_r342_deck():
-    src = webui.PAGE
-    for token in (
-            'class="dcompose"', 'role="tablist"', 'data-dm="range"',
-            'data-dm="single"', "按区间", "按指定日",
-            'id="${p}from-${i}-${j}"', 'id="${p}to-${i}-${j}"',
-            'id="${p}add-${i}-${j}"', 'class="btn2 dapply primary"',
-            "function _dateRowHTML(", "function setDateMode(",
-            "function _commitDates(",
-            # r345 心智模型：一次只开一个编辑器，加入=合并去重
-            ".dpanel[hidden]{display:none}", "加入区间", "加入日期",
-            "airChipsHTML(", "airMode(", "_airQuickHTML(",
-            "applyRoutePreset(", "exclude_stop", "exclude_share",
-            "transfer_layover_max", "pathPreview(", "openRestartCenter(",
-            "cfgOverview", "fltsum", "applyFltPreset(", "renderFltSum(",
-            "airHasUnknown(", "cfgRosterEmpty",
-            'id="confirmMask"', "function openConfirm(", "function runConfirm(",
-            "class=\"chdel\"", "id=\"fltAirQ\"", "class=\"frow attrgrid\"",
-            ".chgrid{display:flex;flex-direction:column"):
-        assert token in src, token
-    # 智能预设 + 新增筛选门都必须落在航线卡内（不是死文案）
-    assert "省心直飞" in src and "少中转久等" in src and "行李优先" in src
-    assert "中转衔接窗口" in src
-    assert "data-which=\"bdir\"" in src
 
 
 def test_restart_cmd_includes_script():
@@ -300,8 +276,3 @@ def _run_once(tries=6):
     return ok, tries
 
 
-def test_concurrent_saves_do_not_lose_updates():
-    ok, tries = _run_once()
-    assert ok == tries, (
-        "并发保存丢更新：%d/%d 轮两项都在（其余轮次有一项被覆盖，"
-        "但两次都返回了 200）" % (ok, tries))

@@ -63,13 +63,6 @@ def _fn():
     return src[i:src.index("\nfunction ", i + 10)]
 
 
-def test_fold_all_label_is_two_symmetric_action_words():
-    seg = _fn()
-    assert "t.textContent=hide?'全部展开':'全部收齐'" in seg, \
-        "词面不是两个等长动作词——长度一变，右对齐工具条整排跟着横移"
-    # 计数反馈只能出现在 toast，不能塞回按钮词面
-    assert "已收齐 '+n" not in seg.split("toast(")[0], \
-        "按钮词面里又塞了计数（宽度会随 n 的位数变化）"
 
 
 def test_fold_all_label_matches_next_action_on_both_states():
@@ -79,12 +72,6 @@ def test_fold_all_label_matches_next_action_on_both_states():
     assert "setAttribute('aria-expanded',hide?'false':'true')" in seg
 
 
-def test_fold_all_does_not_reset_label_to_a_stale_word():
-    seg = _fn()
-    assert "setTimeout(()=>{const x=$('cfgFoldAllTxt')" not in seg, \
-        "又有 2.2s 复位：全收着时复位成「全部收齐」，描述的动作与实际相反"
-    # 计数仍必须播报（只是改由 toast 承担）
-    assert "已收齐 '+n+' 个分区" in seg
 
 
 def test_fold_all_label_never_shifts_rendered_width():

@@ -1,10 +1,8 @@
 # -*- coding: utf-8 -*-
 """携程官方城市字典生成件（构建期拉取 → 运行时零依赖）。
 
-来源：m.ctrip.com/restapi/soa2/17909/SearchBoxRecommend（2026-10-17 实测样本 _scratch/intl/official_dict_sample.json，
 357 城/50 国际城市/机场归属官方 airportlst 推导）。
 重生成：python scripts/build_ctrip_dict.py [样本路径]。
-勿手改本文件——更新走构建脚本（r320 官方字典同律）。
 """
 
 # 官方 international=true 城市码全集（50 城，OTA 国际票体系

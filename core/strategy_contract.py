@@ -10,7 +10,6 @@
     可识别 identifiable   可建议 advisable      可独立 independent
     语义清晰 semantics
 
-目标扩句（2026-11-06 round 2）再加五条，判据见 Spec §4.1：
 
     可可视化 visualizable 可调整 adjustable   可清晰 clear
     可意图理解 intent     可统计 stats
@@ -32,14 +31,12 @@
    看哪里」的中文说明，`na` 连理由都是必填（门禁会查）。
 3. **新策略的验收就是 `audit()` 无 `n`**：加一条策略时漏登记参数键、
    漏接路由、漏接界面，这里直接报，不靠人对照清单。门禁见
-   `tests/test_r1063_strategy_contract.py`，负控会造一个伪 cfg 键
    （形如 `schedule.<不存在的键>`）与一个「泛化末段」伪键
    （`crawler.nowhere_xyz.enabled`）证明判据不是恒真。
 4. **本模块不参与自己的审计**：生产代码扫描集必须排除
    `core/strategy_contract.py` 自身（`SELF_REL`）。目录里写着新键的名字，
    一旦被扫进来，任何登记过的键都能「被生产代码读到」，判据当场变成自证循环。
 
-preflight 裁决（2026-11-06，两条都写进目录里）：
 ① `crawler.policy.*` / `crawler.risk.*` 这类**新键**的 `Param` 不在 T1 登记，
    由 T3/T4 在「加读点」的同一步补上（否则可配置轴当场为 `n`，等于开局自欺）。
    **T3 已兑现**：`pace_factor` / `block_window`（含余温窗口）/ `health_penalty`
@@ -57,21 +54,18 @@ preflight 裁决（2026-11-06，两条都写进目录里）：
     python -m core.strategy_contract --json     # 逐格明细（给前端/排查用）
     python -m core.strategy_contract --strict   # 有 n 则退出码 1
 
-T11b → T12a → T12b → T12c 的状态（别误判成回归）：`--strict` 到 T12c 已经
 **全绿**（28 条 × 15 轴，`n 0 格`；剩下的 `na` 是结构上不适用的诚实边界）。
 
 * `visualizable`（28 条全 n → y）：T12b 的目录驱动渲染器（`webui.py` 的
   「配置 › 策略控制」分区）到位后转绿——判据三件都成立（`data-strategy`
   行模板 + `data-family` + 从 `/api/strategy` 取 id），且模板里没有任何
-  逐条写死的 `data-strategy="<sid>"`；uitest 那半（真点到行）由 T14 补。
 * `adjustable`（8 条 n → y）：**T12c 裁决**把判据补齐成「目录驱动的渲染模板
   + 该参数派生出来的控件 id 在 `GLB_RANGES`/`GLB_RANGES_DYN` 登记过」。
   改的是**判据口径**（T12b 收尾时认定这 62 格是口径缺口、不是界面缺口），
   但没有放宽成恒真：登记是**逐参数**手写的（数值给上下界、布尔/文本框给
   `ctl:1` 只登记「这颗控件真有」），漏登一个就报 `n`——负控见
-  `tests/test_r1063_strategy_axes_closure.py`。**没有**为了这一轴去写 62 个
-  逐键 `data-pid` 字面量（那正是本模块第 1 条约束要防的第二份声明）。uitest
-  那半（点一下控件、看值进 `GLB.strategy_values` 再落盘）仍由 T14 断言。
+  逐键 `data-pid` 字面量（那正是本模块第 1 条约束要防的第二份声明）。
+   （点一下控件、看值进 `GLB.strategy_values` 再落盘）由界面用例断言。
 * `toggleable`（19 条 n → y）：28 条各补 `<sid>.enabled`（`crawler.strategy_enabled.<sid>`，
   默认 `True`＝今天的行为），并**在同一提交里给每个开关补真读点**——只登记
   不读就是假开关，`configurable` 轴会当场报 `n`（`_strat_on()` 一族读点见
@@ -153,7 +147,6 @@ PROD_FILES = ("main.py",)
 
 # **本模块自己绝不能进扫描集**：它的注释与 na_reason 里写着新键的名字
 # （`crawler.policy.block_s` 这种附录 B 的「新」键），一旦扫进来，任何登记过的
-# 键都能「被生产代码读到」——判据当场变成自证循环（复核 2026-11-06 实测：
 # `crawler.policy.block_s←core/strategy_contract.py`）。
 SELF_REL = "core/strategy_contract.py"
 
@@ -180,7 +173,6 @@ _MATRIX_CALL_RX = re.compile(r"\b(?:matrix_text|audit)\s*\(")
 # 逐键 `data-pid` 字面量，也不会为了审计去写一份（那是第二份声明）。判据因此
 # 认「模板路径 + 该参数的控件 id 在边界表里登记过」这条链——登记是**逐参数**的，
 # 漏登一个就报 `n`，所以判据不是恒真（负控见
-# `tests/test_r1063_strategy_axes_closure.py::test_adjustable_is_not_constant_true_for_unregistered_params`）。
 _ROW_TPL_RX = re.compile(r"""data-pid\s*=\s*["']\s*['"]\s*\+\s*pid\s*\+\s*['"]""")
 
 # 行内控件覆盖的参数类型：`map` 故意不画单框（把字典塞进一个 input 会把配置
@@ -190,9 +182,8 @@ ROW_INPUT_KINDS = ("bool", "int", "float", "str", "list")
 # 控件 id 的派生规则（与 `webui.py::stratCid` 逐字对应）：顶层段与纯分组段
 # 不进名字（它们是「在哪」而不是「是什么」），`_s` 后缀去掉，剩下的段首字母大写。
 # 这条规则是**界面与审计之间唯一的约定**，门禁
-# `tests/test_r1063_strategy_axes_closure.py::test_control_id_derivation_matches_the_console`
 # 拿真源码逐条对账，防止两边悄悄分叉。
-CID_DROP = ("crawler", "schedule", "android", "policy", "levels")
+CID_DROP = ("crawler", "schedule", "policy", "levels")
 
 GATE = "tests/test_r1063_strategy_contract.py"
 
@@ -227,7 +218,6 @@ class Strategy:
     `api` = 干预路由字面量（必须在 webui.py 里真有），
     `advice` = 建议器 `module:func`（同上），`gate` = 门禁文件。
 
-    目标扩句（2026-11-06 round 2）新增三个人话字段——它们是**界面文案的唯一
     来源**，T12 的 `/api/strategy` 直出、T13 的策略行直接渲染，界面里不许再
     写第二份：
 
@@ -379,7 +369,6 @@ STRATEGIES: Tuple[Strategy, ...] = (
                      Param("concurrency.profile_wait", "crawler.profile_wait_s",
                            "float", 20.0, 0, 120)),
              decide="crawlers.base:platform_lock", api=("/api/round/abort",), advice=ADVICE, gate=GATE),
-    # 9b 限速族：**渠道内部**的限速档位（r1063 T31，原先是类属性字面量）
     #   这些不是"我方全局节流"，而是各渠道自己为防 1999/软风控留的档位：
     #   调小=更快也更容易撞限流（风控代价换速度），调大=更稳更慢。
     Strategy(id="channel_rate", cn="渠道内限速档", family="限速",
@@ -401,7 +390,7 @@ STRATEGIES: Tuple[Strategy, ...] = (
                            "float", 600.0, 60.0, 3600.0)),
              decide="crawlers.tuniu:_rate_limits",
              api=("/api/pacing/reset",), advice=ADVICE, gate=GATE),
-    # 9 限速族：单次采集预算（App 540s / 网页路由级 900s 字面量）；
+    # 9 限速族：单次采集预算（网页路由级 900s 字面量）；
     #   中断走既有探针取消，不新建路由
     Strategy(id="budget", cn="单次采集预算", family="限速", trigger="reactive",
              label="一次采集最多花多久",
@@ -409,14 +398,11 @@ STRATEGIES: Tuple[Strategy, ...] = (
              effect="调小更快收工、可能缺样本；零表示不限时",
              scope=("channel",),
              params=(_enabled("budget"),
-                     Param("budget.fetch_s", "android.fetch_budget_s",
-                           "int", 540, 0, 3600),
-                     # r1063 T28：网页端「路由级栅栏超时」。原先写死 15 分钟
                      # (`main._ROUTE_FUT_TIMEOUT`)，一次挂死白等 15 分钟；
                      # 实测单渠道耗时最大 165s，300s 足够，且可按渠道覆盖。
                      Param("budget.route_s", "crawler.route_timeout_s",
                            "int", 300, 30, 900)),
-             decide="core.android.runtime:_fetch_budget_s",
+             decide="main:_ROUTE_FUT_TIMEOUT",
              api=("/api/probe/cancel",), advice=ADVICE, gate=GATE),
     # 10 熔断族：总开关（关掉后仍分类留证，但不再宣称「已熔断」）
     Strategy(id="breaker_switch", cn="熔断总开关", family="熔断", trigger="reactive",
@@ -492,7 +478,6 @@ STRATEGIES: Tuple[Strategy, ...] = (
              api=("/api/session/reset", "/api/session/restore"),
              advice=ADVICE, gate=GATE),
     # 14 健康族：成功率保护（含五档阈值）
-    #   **三套「长得像但互不影响」的阈值，别当成一个旋钮**（复核 2026-11-06）：
     #     ① `crawler.health_min_samples` / `health_ok_ratio` / `health_slow_ratio`
     #        / `health_slow_factor` / `health_slowest_factor`（本策略的
     #        `health_penalty.*`）＝ **pacing 的 TTL 阶梯**，改的是**采集间隔**
@@ -502,11 +487,8 @@ STRATEGIES: Tuple[Strategy, ...] = (
     #        （读点 core/policy.py::decide）；
     #     ③ `pace_factor.*`（`crawler.policy.pace.*`）＝ 风险档位倍率本身。
     #   默认值 0.4 与 0.40、`health_min_samples`(5) 与 `health.min_samples`(8)、
-    #   1.5/3.0 与 `pace_factor.watch|rehab|blocked` 撞值是历史原因（r485 的
-    #   pacing 四档 + r1063 的 policy 分带各登记一次），不是同一份数据：
     #   改 ① 不会动 ② 的判定，反之亦然，界面上要给用户看得见的说明。
     #
-    #   r1063 T15/T16（本条已从「钉死声明」升级为「真接线」）：
     #   `storage.path_stats(24)` 除渠道节点外还出 `dims`（按 `dim_of_path()`）
     #   与 `paths`（每个入口通路一条：`PC`/`H5`/`H5/API`/`API`/`日历`/`往返`…），
     #   三级都有真实样本。`main.py` 逐维度、逐链路喂 `set_health(..., dim=, path=)`；
@@ -554,10 +536,8 @@ STRATEGIES: Tuple[Strategy, ...] = (
              params=(Param("policy_gate.enabled", "crawler.policy_gate", "bool", True),),
              decide="core.policy:allow", api=("/api/strategy/halt", "/api/strategy/resume"), advice=ADVICE, gate=GATE),
     # ------------------------------------------------------------------
-    # T3（2026-11-06）：`core/policy.py` 的决策常量搬进参数层，**同一提交里
     # 登记 Param**（Ruling P1：新键要跟读点一起登记，否则可配置轴当场为 n）。
     # 默认值与搬家前的字面量逐位相等，门禁
-    # `tests/test_r1063_policy_params_equivalent.py` 会一个一个对。
     # ------------------------------------------------------------------
     # 16 风险族：间隔倍率五档（原 `core.policy._PACE`）
     Strategy(id="pace_factor", cn="间隔倍率五档", family="风险", trigger="auto",
@@ -591,8 +571,6 @@ STRATEGIES: Tuple[Strategy, ...] = (
              params=(_enabled("block_window"),
                      Param("block_window.human", "crawler.policy.block_s.human",
                            "int", 3600, 60, 86400),
-                     Param("block_window.rotate", "crawler.policy.block_s.rotate",
-                           "int", 3600, 60, 86400),
                      Param("residue_window.watch", "crawler.policy.sticky_s.watch",
                            "int", 1800, 0, 86400),
                      Param("residue_window.degraded",
@@ -602,10 +580,8 @@ STRATEGIES: Tuple[Strategy, ...] = (
                            "int", 1800, 0, 86400)),
              decide="core.policy:decide", api=HALT_ROUTES, advice=ADVICE, gate=GATE),
     # 18 风险族：风险分档 + 登录退避阶梯
-    #   T4（2026-11-06）：原 `core/riskscore.py` 的 `_THRESHOLD`（25/45/65/80）
     #   与 `LOGIN_BACKOFF`（0/90/300/900/1800/3600/7200）搬进参数层，读点是
     #   `core.riskscore.evaluate()` / `LoginLedger.backoff_s()`，门禁
-    #   `tests/test_r1063_risk_params_equivalent.py` 逐位对账。四个分界的
     #   上下界 0–100 = 评分本身的值域（`evaluate()` 把分数夹在 0–100）。
     #   退避阶梯是**列表**（第 n 级 = 连击 n 次后要等的秒数），所以 kind=`list`，
     #   容器值原样透传、不夹取——超界取末元素这件事在消费方做。
@@ -679,16 +655,6 @@ STRATEGIES: Tuple[Strategy, ...] = (
                      Param("proxy_route.global", "crawler.proxy", "str", ""),
                      Param("proxy_route.map", "crawler.proxy_map", "map", "")),
              decide="core.net:new_client", api=("/api/channel/selfcheck",), advice=ADVICE, gate=GATE),
-    # 23 身份族：换身份建议（只建议，无参数、无执行动作——Q6 裁决）
-    Strategy(id="rotate_advice", cn="换身份建议", family="身份", trigger="proactive",
-             label="建议换身份·只提示",
-             intent="身份用久了风险会累积，但换身份要人决定",
-             effect="只出建议与动作码，不动设备身份、不自动执行",
-             scope=("channel",), params=(_enabled("rotate_advice"),
-                     ),
-             decide="core.riskscore:should_rotate", api=("/api/channel/selfcheck",), auto_default=False,
-             na_reason="只建议策略，无参数可调（Q6 裁决：只给动作，不执行）",
-             advice=ADVICE, gate=GATE),
     # 24 挑战族：滑块自动尝试（档位 + 单发）
     Strategy(id="slider_attempt", cn="滑块自动尝试", family="挑战", trigger="reactive",
              label="滑块自动试一次",
@@ -718,14 +684,12 @@ STRATEGIES: Tuple[Strategy, ...] = (
              label="验证码自动识别",
              intent="算数、文字、点选这些机器能判的题，不该开窗打扰人",
              effect="关掉某类遇到就等人；点选需要 ddddocr 检测模型；放大倍数影响识别率",
-             # r1063 T42：读点已按 `plat` 走参数层（`crawlers/captcha.py::_pval`），
              # 声明跟上——否则用户按渠道关掉某一类题会被静默忽略。
              scope=("global", "channel"),
              params=(_enabled("captcha_solve"),
                      Param("captcha_solve.arithmetic", "crawler.captcha.arithmetic",
                            "bool", True),
                      Param("captcha_solve.text", "crawler.captcha.text", "bool", True),
-                     # r1063 T21：点选题（图像定位）——开关必须在目录里，
                      # 否则「配了界面看不到」＝这一族的可配置轴是假的。
                      Param("captcha_solve.click", "crawler.captcha.click",
                            "bool", True),
@@ -735,29 +699,8 @@ STRATEGIES: Tuple[Strategy, ...] = (
                            "bool", False)),
              decide="crawlers.captcha:attempt",
              api=("/api/challenge/open",), advice=ADVICE, gate=GATE),
-    # 28 通路族：换跑道（r1063 T22）
-    #   行为型强风控（极验 v4/天御/reCAPTCHA/人脸）没有通用开源解法，硬解只会把
-    #   风控分推高；但同一家渠道的 **App 通路**是另一套会话与指纹，往往还没被拦。
-    #   所以这里的动作是「被拦就换跑道」，不是绕过风控。读点在
-    #   `core/failover.py::plan_switch`（开关 + 每日上限 + 冷却，禁止来回横跳）。
-    Strategy(id="app_fallback", cn="换跑道", family="通路",
-             trigger="reactive",
-             label="被拦就换条路再采",
-             intent="一条通路被行为型风控拦住时，别把整家渠道判死",
-             effect="开＝拦了就换 App 再采一次；上限与冷却防来回横跳",
-             scope=("global", "channel", "dimension"),
-             params=(_enabled("app_fallback"),
-                     Param("app_fallback.daily_switches",
-                           "crawler.app_fallback.daily_switches",
-                           "int", 6, 0, 100),
-                     Param("app_fallback.cooldown_s",
-                           "crawler.app_fallback.cooldown_s",
-                           "int", 1200, 0, 86400)),
-             decide="core.failover:plan_switch",
-             api=("/api/strategy",), advice=ADVICE, gate=GATE),
     # 27 通路族：PC→H5→API 回退顺序（各 crawler 内 _h5_fallback 实现，无回退顺序的 cfg 键）；
     #   默认只读影子，不擅自动改序（RLP:801）
-    #   链路停用开关（r1063 T7 补登记，与读点同一步）：`path_fallback.enabled=false`
     #   只停被点名的 `渠道/维度/链路`，读点在 `core/pacing.py::Pacing.gate_path`
     #   （链路闸门）。它管的是「这条链路还能不能用」，**不是**「先走哪条」——
     #   回退顺序本身仍然只读影子，所以 auto_default 仍是 False。
@@ -867,7 +810,6 @@ class _Ctx:
         `platforms` 这类词在几十个文件里都会出现（实测 `enabled` 命中 20 个
         文件），只查字面量等于判据恒真。
 
-        r1515：旧实现每问一个末段就把 3MB 生产源码扫一遍（`/api/strategy`
         要问 100+ 个末段，实测 1.4s）。改为**一次扫描建索引**：通用正则抓
         `读取形态 + 引号里的标识符`，之后按末段查表；判据与逐段扫描等价。
         """
@@ -926,7 +868,6 @@ class _Ctx:
     def declared_cfgs(self, pid: str) -> Tuple[str, ...]:
         """**目录**里这个 pid 声明的 cfg 点路径（`Strategy.params` 里那一份）。
 
-        为什么「可配置」轴的参数层读点要过这一关（复核 2026-11-06 第 6 条）：
         `read_by_param()` 证明的是「这个 pid 被求值过」，而本轴问的是「**这个
         cfg 键**被生产代码读到过」。两者只有在 pid 声明的 cfg 就是手上这个
         cfg 时才等价——参数层 `resolve(pid)` 读的正是声明里的那个路径
@@ -935,7 +876,6 @@ class _Ctx:
         `Param("breaker_switch.enabled", "crawler.nowhere_xyz.enabled", …)`
         就能借一个**真** pid 的读点把自己点亮：判据退化成身份证检查，
         而不是在读这个键。负控钉这一格：
-        `tests/test_r1063_strategy_contract.py::
         test_generic_leaf_needs_parent_corroboration`。
 
         索引取的是模块级 `STRATEGIES`（真目录），**不是** `audit(strategies=…)`
@@ -953,7 +893,6 @@ class _Ctx:
     def read_by_switch(self, pid: str) -> Tuple[str, ...]:
         """哪些生产文件把 `pid` **作为实参**传进了「能传递走到 `resolve(`」的调用。
 
-        为什么要比 `read_by_param` 更严（复核 2026-11-06 第 6 条）：那个判据
         只要求「同一个文件里既有 pid 字面量、又有 `resolve(`」。于是 pid 写在
         docstring、注释或一张列表里也能点亮它——「可开启」轴因此对**只登记、
         不接线**的开关照样报 `y`（`--strict` 于是恒 0 退出，缺口的唯一证据
@@ -971,7 +910,6 @@ class _Ctx:
         已知边界（写下来，别当它更全能）：调用图按**函数名**连边、不跨名字
         解析导入与同名遮蔽，所以是**过近似**——同名函数会互相借力。它够用来
         杀掉「注释/列表里写过即算」这类恒真，但证明不了「传进 resolve 之后
-        真的被消费」（那是行为门禁的活：`tests/test_r1063_strategy_axes_closure.py`
         里逐条关掉看行为变）。
         """
         sites = self.switch_sites()
@@ -980,7 +918,6 @@ class _Ctx:
     def switch_sites(self) -> Dict[str, Tuple[str, ...]]:
         """一次算全：`pid 字面量 → 把它交给 resolve 读法的文件`（结论缓存）。
 
-        r1515：旧实现对每个 `FunctionDef` 各跑一次 `ast.walk(node)`，嵌套函数
         被反复遍历——`webui.py` 4.4MB + core/crawlers 3MB 下实测 1.34M 次
         `ast.walk`、13s 全花在这里（`/api/strategy` 首开因此要 9~18s，
         线程被 GIL 占住时连节流溯源骨架都出不来）。改为**一次递归遍历**：
@@ -1075,7 +1012,7 @@ class _Ctx:
             return self._rc[key]
         both = tuple(f for f in hits if self._mentions(f, anc))
         # 证据排序：文件名与 cfg 父段同名的文件优先（`crawler.captcha.text`
-        # 先给 `crawlers/captcha.py`，而不是恰好也读 "text" 的 app_base.py）
+        # 证据排序：文件名与 cfg 父段同名的文件优先，避免读到同名但无关的文件
         if both:
             stems = set(anc)
 
@@ -1336,7 +1273,6 @@ _CTX: Optional[_Ctx] = None
 
 # 参数层读点的形态：真的调了 `resolve(...)`（不是只在注释里提一句）
 _RESOLVE_RX = re.compile(r"\bresolve\s*\(")
-# r1515：配置读取形态的通用式（`read_hits` 一次扫描建索引）：
 # `.get("leaf")` / `.get('leaf')` / `obj["leaf"]` / `obj['leaf']`。
 _READ_HIT_RX = re.compile(
     r"""(?:\.get\(\s*|\w\[\s*)['"]([A-Za-z_][A-Za-z0-9_]*)['"]""")
@@ -1371,8 +1307,8 @@ def _ctx() -> _Ctx:
 def _default_plats() -> Tuple[str, ...]:
     """默认按已登记渠道展开（与 channel_contract 同一口径）。"""
     try:
-        from core.channels import APP_CHANNELS, BROWSER_CHANNELS
-        return tuple(BROWSER_CHANNELS) + tuple(APP_CHANNELS)
+        from core.channels import BROWSER_CHANNELS
+        return tuple(BROWSER_CHANNELS)
     except Exception:  # pragma: no cover - 依赖环境
         return ("*",)
 
@@ -1416,8 +1352,6 @@ def _ax_configurable(s: Strategy, plat: str, ctx: _Ctx) -> Tuple[str, str]:
        （T3/T4 起，`core/policy.py` 只走这一条）。这一条**必须先过
        `_Ctx.declared_cfgs()`**：pid 得是目录里**以这个 cfg 声明过**的那一个
        ——否则「一个真 pid + 一个伪造的 cfg」会借读点把自己点亮，判据就从
-       「读过这个键」退化成「这个 pid 存在」（复核 2026-11-06 第 6 条；负控
-       `tests/test_r1063_strategy_contract.py::
        test_generic_leaf_needs_parent_corroboration`）；
     ③ 生产扫描集**不含本模块自身、也不含参数层自身**（否则目录/提供方里写过的
        pid 会自己作证，判据当场恒真）。
@@ -1450,7 +1384,6 @@ def _ax_observable(s: Strategy, plat: str, ctx: _Ctx) -> Tuple[str, str]:
     """`/api/strategy` **精确路由**存在，且**服务于它的那段源码**里真调了
     `matrix_text()` / `audit(`（不是「代码里提过这个词」）。
 
-    两条判据都被收紧过（复核 2026-11-06 Important），原因是旧写法会白送分：
     ① 旧判据用子串 `/api/strategy`——`/api/strategy/halt`（T6 的停手路由，只写
        不读）就含这个子串，于是「能停手」被当成「能看到生效值」，两件事被混成
        一件（Spec §4.1 末尾专门写死过：可观测≠可可视化，这里同理）；
@@ -1492,13 +1425,11 @@ def _ax_toggleable(s: Strategy, plat: str, ctx: _Ctx) -> Tuple[str, str]:
 
     旧判据只问「有没有 `kind="bool"` 的参数」，于是**任何**登记成 bool 的键
     都白送一个 `y`：`Param("<sid>.enabled", "crawler.nowhere", "bool", True)`
-    这种一条线都没接的假开关照样绿，`--strict` 恒 0 退出（复核 2026-11-06
     第 6 条：判据自证）。现在每个 `<sid>.enabled` 都必须过
     `_Ctx.read_by_switch()`：pid 得**作为实参**交给某个「传递地能走到
     `strategy_params.resolve(`」的调用——也就是消费方真把它交给参数层求值，
     而不是在注释/列表里提一句。
 
-    负控（判据不恒真）：`tests/test_r1063_strategy_axes_closure.py::
     test_toggleable_reports_n_for_a_switch_nobody_resolves` 造一条只登记、
     没有读点的开关，这一轴必须报 `n`。
 
@@ -1644,13 +1575,9 @@ def _ax_visualizable(s: Strategy, plat: str, ctx: _Ctx) -> Tuple[str, str]:
     ③ **目录驱动**：id 来自策略目录（`/api/strategy` 或 `STRATEGIES`），
        不许逐条写死 `data-strategy="<sid>"`（那是第二份声明，加一条策略就漏）。
 
-    **本轴的两半，谁负责写死在这里**（Spec §4.1）：
+    **判据口径**（Spec §4.1）：要渲染级证据，不是「代码里提过」。
     * 前半「界面上有渲染落点」= T12b 的目录驱动渲染器（`panel-pacing` 重构为
       「策略控制」）——**已到位**，于是三件判据成立、本轴转 `y`；
-    * 后半「uitest 真点得到」= T14 的界面用例。Spec §4.1 要求前者是**渲染级
-      证据**（不是「代码里提过」），后者由 T14 断言 `data-strategy` 行真出现在
-      渲染后的 DOM 里且可点——本轴不替它作证：「代码里有这行」与「渲染出来
-      点得到」是两件事，混起来就是本项目最恨的「假装生效」。
     """
     miss: List[str] = []
     if not ctx.webui_has("data-strategy"):
@@ -1664,19 +1591,17 @@ def _ax_visualizable(s: Strategy, plat: str, ctx: _Ctx) -> Tuple[str, str]:
     if hard:
         miss.append("模板里写死了这些 id（第二份声明）：%s" % "、".join(hard[:3]))
     if miss:
-        return N, ("界面上没有这条策略的渲染落点：缺 %s（T12b 建目录驱动渲染器，"
-                   "T14 补 uitest 点击证据）" % "、".join(miss))
+        return N, ("界面上没有这条策略的渲染落点：缺 %s" % "、".join(miss))
     return Y, ("渲染器从目录取 id：`data-strategy` 行模板 + `data-family`，"
-               "策略 id %s 由目录带出（uitest 那半由 T14 断言）" % s.id)
+                "策略 id %s 由目录带出" % s.id)
 
 
 def _row_cid(p: Param) -> str:
     """参数 → 行内控件的 DOM id（`webui.py::stratCid` 的 Python 同构）。
 
     `crawler.policy.pace.watch` → `glbPaceWatch`；`crawler.breaker.base_s` →
-    `glbBreakerBase`；`android.fetch_budget_s` → `glbFetchBudget`。
+    `glbBreakerBase`。
     规则与本仓库的 JS 实现逐字对应（去掉顶层/分组段与 `_s` 后缀，其余段驼峰化），
-    **两边对账的门禁**在 `tests/test_r1063_strategy_axes_closure.py`——分叉时
     面板上的 id 与边界表里的 id 会对不上，越界校验静默失效。
     """
     segs = [x for x in str(p.cfg or p.pid or "").split(".") if x]
@@ -1724,7 +1649,6 @@ def _ax_adjustable(s: Strategy, plat: str, ctx: _Ctx) -> Tuple[str, str]:
 
     为什么不是恒真：登记是**逐参数**手写的（数值给上下界，布尔/文本框给
     `ctl:1` 只声明「这颗控件存在」），谁加参数谁登记，漏一个就是 `n`；负控见
-    `tests/test_r1063_strategy_axes_closure.py`。**uitest 那半**（真点一下控件、
     看值进 `GLB.strategy_values` 再落盘）仍由 T14 断言，本轴不替它作证。
 
     参数为空的策略记 `na` + `na_reason`（只建议类、口径类）。

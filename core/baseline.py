@@ -19,7 +19,6 @@ import urllib.request
 
 DEFAULT_PORTS = (8765, 8000, 5000)
 
-#: 「真出数」的唯一定义（r1182：报表与 `core.rates` 共用，禁止各写一份）。
 OK_STATUSES = ("ok", "calendar")
 
 
@@ -119,7 +118,6 @@ def render(hours: int = 12, db: str = "", port: int = 0) -> str:
               "",
               "| 渠道 | 通路 | 次数 | 行数 | 行/次 | 独立日期数 | 平均耗时 |",
               "|---|---|---|---|---|---|---|"]
-        # r1182：数字走 `by_path()`（与 /api/three-rates 同一口径），这里只负责排版。
         for _r in by_path(conn, hours=hours):
             _ms = ("%.1fs" % (_r["avg_ms"] / 1000.0)) if _r["avg_ms"] else "—"
             L.append("| %s | %s | %d | %d | %.1f | %d | %s |"
@@ -132,7 +130,7 @@ def render(hours: int = 12, db: str = "", port: int = 0) -> str:
               "**失败面构成**。",
               "",
               "> **`独立日期数` 的口径**：本表数的是 **`fetch_paths` 里请求过的日期**，"
-              "**不等于实际覆盖的日期**——整窗收割（如智行 App 一次 62 天）把额外日期"
+              "**不等于实际覆盖的日期**——整窗收割（一次写满 60 多天）把额外日期"
               "写进 `flight_prices`，不在这张表里。真实覆盖请看 "
               "`python -m core.channel_matrix --dates`，或面板的「日历覆盖」一行。"]
 

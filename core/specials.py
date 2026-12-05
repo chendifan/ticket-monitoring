@@ -2,7 +2,6 @@
 """特价机票监控 纯逻辑层（r319）。
 
 社区诉求（LinuxDo）：选定出发地 → 特价机票榜单 + 返程配对。调研定谳
-（_scratch/worker_r319_special_{ctrip,others}.md）：各平台无统一「出发地→
 多目的地特价榜」现成接口，本项目以三源发现 + 现役爬虫跨渠道核实合成：
 
 - 源1 途牛 queryCheapTickets：1 请求全榜单（出发地=出口 IP），roundTrip
@@ -10,7 +9,6 @@
 - 源2 携程 15380 低价日历：出发地可指定，目的地池逐城 1 请求；
   price=列表有票 tprice 同口径（双源 382 互证）；反向同接口配对返程
 - 源3 携程 19728 主题榜：swift 首页「国内低价榜」价格填充接口，出发地
-  可控（r319d 探针实证）、运营策展目的地组、每条带官方深链（裸价口径）
 
 口径定案：两源价格语义不一（裸价/含税混源）→ **推送/达标口径一律=
 跨渠道核实价**（现役列表爬虫各渠道最低，真实可买价），源价只做
@@ -31,7 +29,6 @@ from .flightnorm import AIRPORT_NAME_CN
 from .alerter import _dw, _fit_line
 from .models import PRICE_MAX, PRICE_MIN
 
-# 发现源（r319 五源：途牛榜单 / 携程低价日历 / 携程特价搜索榜 /
 # 飞猪 PC 榜；去哪儿 lowFlight 缓采、同程不采——见设计稿 §11 定谳表）
 SRC_TUNIU = "tuniu"
 SRC_TUNIU_CAL = "tuniucal"
@@ -41,70 +38,13 @@ SRC_FLIGGY = "fliggy"
 # 浏览器渠道发现源（r3xx 补齐）：去哪儿官方 H5 低价日历、同程 H5 低价日历
 SRC_QUNAR = "qunar"
 SRC_TONGCHENG = "tongcheng"
-# App 渠道发现源：去哪儿 App「低价机票」、智行 App「特价」、
-# 同程 App「价格日历」、携程 App「价格日历」（均为真机，逐天一条最低价）
-SRC_APP_QUNAR = "app_qunar"
-SRC_APP_ZHIXING = "app_zhixing"
-SRC_APP_TONGCHENG = "app_tongcheng"
-SRC_APP_CTRIP = "app_ctrip"
-SRC_APP_FLIGGY = "app_fliggy"
 _KNOWN_SOURCES = (SRC_TUNIU, SRC_TUNIU_CAL, SRC_CTRIP, SRC_CTRIP_BD, SRC_FLIGGY,
-                  SRC_QUNAR, SRC_TONGCHENG, SRC_APP_QUNAR, SRC_APP_ZHIXING,
-                  SRC_APP_TONGCHENG, SRC_APP_CTRIP)
+                  SRC_QUNAR, SRC_TONGCHENG)
 # 推送词面：源价口径标注（tuniu/ctripbd/fliggy=榜单裸价 / ctrip=日历价）
 _SRC_LABEL = {SRC_TUNIU: "榜单", SRC_TUNIU_CAL: "途牛日历", SRC_CTRIP: "日历",
               SRC_CTRIP_BD: "主题榜", SRC_FLIGGY: "飞猪榜",
-              SRC_QUNAR: "去哪日历", SRC_TONGCHENG: "同程日历",
-              SRC_APP_QUNAR: "App低价", SRC_APP_ZHIXING: "智行特价",
-              SRC_APP_TONGCHENG: "同程App日历",
-              SRC_APP_CTRIP: "携程App日历"}
+              SRC_QUNAR: "去哪日历", SRC_TONGCHENG: "同程日历"}
 
-# 特价雷达渠道能力（只陈述现役发现源，不把未接入写成可用）。
-SPECIAL_CAPABILITY = {
-    "ctrip": {"sources": [SRC_CTRIP_BD, SRC_CTRIP],
-              "note": "主题榜 + 低价日历"},
-    "tuniu": {"sources": [SRC_TUNIU_CAL, SRC_TUNIU],
-              "note": "官方 H5 日历（裸价不含税）+ 特价榜单"},
-    "fliggy": {"sources": [SRC_FLIGGY], "note": "PC 特价榜"},
-    # 去哪儿 / 同程此前被写成 `sources: []`（「缓采 / 未接入」），但雷达里
-    # `_qunar_deals`（官方 H5 低价日历，页面 JS 自签名）与
-    # `_tongcheng_deals`（H5 低价日历 90/180 天窗口，免登录免签名）
-    # **都是真实可用源**——同一件事两张表给出相反答案，属文档/代码漂移。
-    # 这里按实现收敛：有源就登记源，并如实写明各自的边界。
-    "qunar": {"sources": [], "note": "网页版已停服（2026-11），数据走 app_qunar"},
-    "tongcheng": {"sources": [SRC_TONGCHENG],
-                  "note": "H5 低价日历（90/180 天窗口）"},
-    # 去哪儿 App「低价机票」：登录后落原生 RN 页
-    # （QReactNativeActivity1），不是 H5 WebView；2026-11-02 真机
-    # BJS→SHA 14 天逐日价 ¥408/359/…（41.2s，path low-fare ok）。
-    # 恢复为真实发现源；H5 WebView 仅在异常转场时兜底。
-    "app_qunar": {"sources": [SRC_APP_QUNAR],
-                  "note": "原生低价机票页·逐日最低价（需登录）"},
-    # 智行 App 的「特价」页早期被记成「目的地低价榜、口径对不上」——那是把
-    # 首页「省钱攻略」的推荐卡当成了特价档。r732 真机复核：首页「特价」
-    # 页签 → 设出发/到达 + 日期区间 →「搜索特价」→ 结果页逐天列出
-    # `02.16 周二 ¥1646`，与去哪儿 App「低价机票」同一契约。发现源在
-    # `core/special_radar.py::_app_zhixing_deals`，页面未标价格口径，
-    # 所以 radar 行标「口径未标注」。
-    "app_zhixing": {"sources": [SRC_APP_ZHIXING],
-                    "note": "真机·逐天最低价·口径未标注"},
-    # 验证中的可选 App 渠道：尚无经核实的低价发现源，显式登记为空，
-    # 雷达渠道入口能说清「为什么不参与」，而不是从页面上消失。
-    # 飞猪 App 价格日历（2026-11-06 真机）：日历页每格是「日号 + 其下方
-    # 最低价」，OCR 整月逐日价；SHA→PEK 45 天 35 行、连续 20 天无缺口、
-    # 最低 ¥338（11-10）。页面未标口径 → radar 行标「口径未标注」。
-    "app_fliggy": {"sources": [SRC_APP_FLIGGY],
-                   "note": "真机·价格日历逐日价·口径未标注"},
-    # 携程 App 价格日历（2026-11-02 真机 OCR，连续两次）：SHA→PEK 61 天
-    # ¥380–420，雷达行沿用「口径未标注」，不假设含税。
-    "app_ctrip": {"sources": [SRC_APP_CTRIP],
-                  "note": "真机·价格日历逐日价·口径未标注"},
-    # 同程 App 的日期弹层是原生「价格日历」（日格 content-desc 带 ¥）。
-    # 2026-11-02 真机 SHA→PEK 打开即读到 2026-11/12 两个月逐日价；
-    # 与浏览器同程 H5 日历同一契约，页面未标口径 → radar 行标「口径未标注」。
-    "app_tongcheng": {"sources": [SRC_APP_TONGCHENG],
-                      "note": "真机·价格日历逐日最低价·口径未标注"},
-}
 
 # 核实容忍带：核实价 > 源价 ×1.15 判「榜单价虚高/口径差」丢弃
 _VERIFY_TOLERANCE = 1.15
@@ -134,6 +74,16 @@ _SEEN = set()
 SPECIAL_DEST_POOL = [(c, n) for c, n in SPECIAL_DEST_POOL
                      if not (c in _SEEN or _SEEN.add(c))]
 _POOL_NAME = dict(SPECIAL_DEST_POOL)
+
+
+# 低价发现源（按渠道登记）：有源就登记源，无源写空表并说明。
+SPECIAL_CAPABILITY = {
+    "ctrip": {"sources": [SRC_CTRIP_BD, SRC_CTRIP], "note": "主题榜 + 低价日历"},
+    "tuniu": {"sources": [SRC_TUNIU_CAL, SRC_TUNIU], "note": "官方 H5 日历（裸价不含税）+ 特价榜单"},
+    "fliggy": {"sources": [SRC_FLIGGY], "note": "PC 特价榜"},
+    "qunar": {"sources": [], "note": "网页版已停服"},
+    "tongcheng": {"sources": [SRC_TONGCHENG], "note": "H5 低价日历（90/180 天窗口）"},
+}
 
 
 def iata3(v) -> str:
@@ -239,7 +189,6 @@ def parse_specials(raw, today: date) -> List[SpecialWatch]:
 
 def tuniu_link(from_code: str, to_code: str, d: str, ret: str = "") -> str:
     """途牛深链。单程=TuniuCrawler.list_url 单源直用（同源铁律：用户
-    链接与爬虫主路径同源——PC 域 cheapList 模板曾在此处 造成 m. 站/
     flight. 站双轨，校准轮对齐现役推送链接口径，爬虫改版自动跟随）；
     往返=cheapList.js 官方 round 模板（唯一实证返程深链，H5 RT 路径
     未实证不杜撰）。"""
@@ -364,16 +313,13 @@ def ctrip_calendar_deals(payload: dict, from_code: str, to_code: str,
                          ) -> List[SpecialDeal]:
     """携程 15380 低价日历（单航线跨日期）→ 候选特价。
 
-    **价格口径（r372 实证）**：响应每行有两个价——`price` 是裸票价
     （transportPrice 同值），`totalPrice` 才是含税总价。SHA→BKK
-    2026-11-16 实测 price=150 / totalPrice=719，同航班列表页显示
     ￥670（=totalPrice 同口径）。旧实现取 price 却标「口径未标注」，
     把裸价放进跨渠道最低价比较，雷达出现 ￥150 的假最低（真实
     ￥670 级）。现取 totalPrice 并如实标含税；totalPrice 缺失才
     回退 price 且保持「口径未标注」不冒充含税。
     days 缺省=watch.days（去程窗）；**返程解析须传放宽窗**
     （watch.days+round_trip_days，Soldier P3#7——去程贴窗尾时返程
-    日在去程窗外的合法形态曾被误滤）。价带下限 PRICE_MIN=100 与
     五渠道爬虫同源同律（宁缺勿错）；99 元超特大促档是真实存在的
     形态，此处有意牺牲（<100 档与垃圾价/拆分价在榜单语境不可辨，
     误杀损失小于毒价放行损失）。"""
@@ -634,8 +580,6 @@ def build_special_push(watch: SpecialWatch,
         tname = (d.to_name or _POOL_NAME.get(d.to_code)
                  or AIRPORT_NAME_CN.get(d.to_code) or d.to_code)
         # 行宽纪律（钉钉手机 ≤20 全角/行）：行组装一律段落级 \n\n
-        # （r339e P2-2：段内单 \n 在 PC 被并回一行，日期与价格贴字
-        # 「10-20￥2600」实锤）。币符统一全角 ￥（c330 审校 C4：半角 ¥
         # 是全库唯一币符分叉，「确定安全字符集」在册币符是全角）；
         # 附加段（折扣+航司）超宽剥尾保价判据——价格行此前无任何守卫
         # （价+源价是核心判据）
@@ -645,7 +589,6 @@ def build_special_push(watch: SpecialWatch,
                + (f"·{d.airline}" if d.airline else ""))
         if _tw and _dw(_pw) + _dw(_tw) > 40:
             _tw = ""
-        # 首行行宽守卫（r339e P2-2：长名域实测 48/40）——降级链
         # 剥机场括注→剥名保日期地板（价格判据在第二行恒不陪葬）
         _fn = re.sub(r"[（(][^（）()]*[）)]", "", watch.from_name)
         _tn = re.sub(r"[（(][^（）()]*[）)]", "", tname)

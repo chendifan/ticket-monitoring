@@ -32,23 +32,6 @@ def _fp(price=1000, plat="qunar"):
             "totalDuration": "3时", "_platform": plat}
 
 
-def test_notifier_none_wording_category(caplog):
-    """分类提醒路径：should_push=True 而 notifier=None 时，词面必须
-    打「跳过(未启用推送)」，禁止「-> 推送」（词面推送实际静默）。"""
-    log = logging.getLogger("r278_probe_cat")
-    a = Alerter(log, notifier=None, storage=None, digest=True,
-                at_mobile="", storm_repeat=1, user="词面演练")
-    route = Route(from_code="SHA", to_code="HAK", from_name="上海",
-                  to_name="海口", dates=["2027-01-29"],
-                  alert_direct=1500, alert_transfer=1500)
-    with caplog.at_level(logging.WARNING, logger="r278_probe_cat"):
-        a._category_alert(route, "2027-01-29", _fp(), "direct", 1500,
-                          1, "qunar")
-    recs = [r for r in caplog.records if "低价-直飞" in r.getMessage()]
-    assert recs, "分类提醒词面未落日志"
-    msg = recs[-1].getMessage()
-    assert "跳过(未启用推送)" in msg, msg
-    assert "-> 推送" not in msg, msg
 
 
 def test_notifier_none_wording_agg_source_pin():
@@ -247,69 +230,11 @@ def _patch_charts(monkeypatch, cap):
                         lambda png, cfg, logger: "http://x/t.png")
 
 
-def test_prepare_round_charts_user_scoped(tmp_path, monkeypatch):
-    """user 参：只遍历该用户 routes——乙的阈值画乙的图（首遇配置
-    胜出的内容级渗漏根治）。"""
-    cap = {}
-    _patch_charts(monkeypatch, cap)
-    monkeypatch.setattr(rep, "_anchored_db", lambda cfg: ":memory:")
-    rep.prepare_round_charts(_cfg2users(), _LOG, user="乙")
-    assert cap["th_d"] == 2000.0
-    rep.prepare_round_charts(_cfg2users(), _LOG, user="甲")
-    assert cap["th_d"] == 1000.0
 
 
-def test_prepare_round_charts_user_tag(tmp_path, monkeypatch):
-    """命名带租户段：user 非空 trend_{tag}{OD}_{date}.png，空 user
-    文件名不变（单用户零回归）。"""
-    cap = {}
-    _patch_charts(monkeypatch, cap)
-    monkeypatch.setattr(rep, "_anchored_db", lambda cfg: ":memory:")
-    rep.prepare_round_charts(_cfg2users(), _LOG, user="乙")
-    assert cap["out_path"].endswith("trend_乙_URC_SHA_2026-10-05.png")
-    rep.prepare_round_charts(_cfg2users(), _LOG, user="")
-    assert cap["out_path"].endswith("trend_URC_SHA_2026-10-05.png")
 
 
-def test_build_and_push_charts_user_scoped(tmp_path, monkeypatch):
-    """build_and_push 的图表生成按用户取（不再是全量生成后过滤）。"""
-    seen = {}
-    def _prc(cfg, logger, route_override=None, user=""):
-        seen["user"] = user
-        return {}
-    monkeypatch.setattr(rep, "prepare_round_charts", _prc)
-    monkeypatch.setattr(rep, "_image_host_cfg",
-                        lambda cfg: {"provider": "ghimg"})
-    cfg = _cfg2users()
-    cfg["alert"] = {}
-    try:
-        rep.build_and_push(cfg, _LOG, notifier=None, user="乙")
-    except Exception:
-        pass   # 后续链路缺依赖无妨——本钉只看图表生成的 user 透传
-    assert seen["user"] == "乙"
 
-
-def test_chart_cache_per_user_source_pin():
-    """main.py 扫描循环 chart_cache 按用户分片（源码钉：多租户同 OD
-    时各用户 alerters 收到自己的图 URL）。"""
-    src = open(os.path.join(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))), "main.py"), encoding="utf-8").read()
-    assert "chart_cache[ui]" in src, "chart_cache 应按用户索引分片"
-    assert "charts_fn(fc, tc, d, users[ui][\"name\"])" in src
-
-
-# ---- P-3 截循环浮点累计 -------------------------------
-
-def test_miss_chart_line_float_accumulation():
-    """含数字航线名截断不提前：13 位数字名侧预算 8 半角（room=(40-5-
-    16-2)//2），浮点累计 7 位=7.875≤8 全进；ceil 旧算法每数字按 2 计
-    4 位即误停（截烂一半）。"""
-    out = rep._miss_chart_line("1234567890123→上海", "2026-10-05")
-    assert "1234567→" in out   # 浮点累计：7 位真实宽 7.875 全进
-    assert "1234→" not in out  # ceil 放大形态（每数字按 2 计）不得出现
-
-
-# ---- W-4 NOTIFY 页触控地板（源码钉：轻页静态 CSS 声明在案） --
 
 def test_notify_touch_floor_source_pin():
     """NOTIFY_PAGE CTA/页脚链触控外扩声明：主站同位件（#foot a/

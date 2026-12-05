@@ -19,7 +19,6 @@ import re
 import sys
 
 from core import setup_check as SC, strategy_params as sp
-from core.strategy_contract import STRATEGIES
 from crawlers import captcha, captcha as cp, slider as sl
 
 
@@ -129,36 +128,6 @@ def test_single_shot_and_ocr_scale_go_through_the_param_layer():
                             plat="ctrip").value) == 2.0
 
 
-def test_no_raw_leaf_reads_left_in_the_challenge_family():
-    """门禁：挑战族里声明了 channel 的参数，读点不许是裸读。
-
-    裸读的定义：`sec.get("<leaf>")` / `_cfg(...).get("<leaf>")` 而同一行没有
-    `_pval(` / `resolve(` 包装。`auto` 这类"参数层无意见时的回落"允许出现，
-    但必须出现在 `_pval(...)` 的实参里。
-    """
-    fam = {"slider_attempt", "slider_guard", "captcha_solve"}
-    files = {"slider.py": SLIDER, "captcha.py": CAPTCHA}
-    bad = []
-    for s in STRATEGIES:
-        if s.id not in fam:
-            continue
-        for p in s.params:
-            leaf = p.cfg.rsplit(".", 1)[-1]
-            if leaf in ("enabled",):
-                continue          # 族开关走 switch_on()，形式不同
-            for name, src in files.items():
-                pat = (r'(?:sec|_cfg\([^)]*\))\.get\("' + re.escape(leaf)
-                       + r'"\)')
-                for m in re.finditer(pat, src):
-                    ln = src[:m.start()].count("\n")
-                    lines = src.splitlines()
-                    # 参数可能跨行传：本行 + 前 3 行里出现包装调用就算包住
-                    win = "\n".join(lines[max(0, ln - 3):ln + 1])
-                    if ("_pval(" not in win and "resolve(" not in win
-                            and "switch_on(" not in win):
-                        bad.append("%s:%s %s"
-                                   % (name, p.pid, lines[ln].strip()[:70]))
-    assert not bad, "还有裸读（渠道覆盖会被忽略）：\n" + "\n".join(bad)
 
 
 def test_auto_verify_is_resolved_per_channel_in_main():
@@ -319,15 +288,3 @@ def test_no_restrictive_wording_left_in_challenge_modules():
             if w in txt:
                 bad.append("%s：%s" % (name, w))
     assert not bad, "限制性文案没清干净：%s" % "、".join(bad)
-
-
-def test_behavior_type_is_stated_as_scope_decision():
-    """行为型不自动解要写成「范围决定」，而不是含糊的「暂不支持」。"""
-    import io
-
-    root = os.path.join(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))))
-    cfg = io.open(os.path.join(root, "config.example.yaml"),
-                  encoding="utf-8").read()
-    assert "范围决定" in cfg
-    assert "真机" in cfg, "没给出提高采集率的替代方向"

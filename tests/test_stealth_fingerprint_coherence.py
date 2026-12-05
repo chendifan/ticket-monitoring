@@ -12,7 +12,6 @@ import sys
 import tempfile
 
 import pytest
-from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)

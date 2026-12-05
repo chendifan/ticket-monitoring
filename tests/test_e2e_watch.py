@@ -86,9 +86,6 @@ def test_css_keeps_two_row_mobile_contract():
     with io.StringIO(webui_full_src()) as f:
         src = f.read()
     assert 'grid-template-areas:"id id state" "price act act"' in src
-    # App 渠道入口跨面统一为两端动作行，不再回落到 4 列矩阵的单格
-    assert ".chband-approw{display:flex" in src
-    assert "chband-approw" in src
 
 
 

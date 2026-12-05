@@ -43,14 +43,9 @@ from crawlers.special import (
 
 _IATA3 = re.compile(r"^[A-Z]{3}$")
 _RADAR_MAX_DAYS = 90
-# 去哪儿 App 低价页日期带的实测宽度：今天起 14 天（r815a 真机 14 天）。
-_APP_QUNAR_STRIP_DAYS = 14
 # 可查询渠道 = **能力表里真有发现源**的渠道，由 SPECIAL_CAPABILITY 派生。
-# 手抄白名单曾漏掉 `app_zhixing`：r732 已把智行「特价」接成逐天报价源，
-# 但这里没跟上，于是请求里的智行被静默丢弃（勾得到、点了不算）。
-# 新增渠道时只改能力表；`test_r709` 会核对两边互为镜像。
+# 但这里没跟上，于是能力表外的渠道被静默丢弃（勾得到、点了不算）。
 # 可查询渠道 = **能力表里声明过**的渠道。含 sources 为空的声明
-# （如 2026-11-02 起的 app_qunar）：保留查询能力，结果记 not_connected
 # 并带原因，不能让渠道从雷达界面消失（用户要求「统一监控」）。
 _CHANNELS = tuple(SPECIAL_CAPABILITY)
 
@@ -71,7 +66,6 @@ _FLIGGY_TIMEOUT_RATIO = 0.9
 _BASIS_LABEL = {"tax_included": "含税总价", "bare": "裸价不含税",
                 "unknown": "口径未标注"}
 
-# ── 链路闸门 + 每源预算（r1063 T11）───────────────────────────────────
 #
 # 四个浏览器发现源（携程/飞猪/途牛/同程）在**真外发之前**先问一次链路闸门
 # （`core.pacing.Pacing.gate_path`），各源另有一个秒级预算。雷达不是法外
@@ -86,12 +80,12 @@ _BASIS_LABEL = {"tax_included": "含税总价", "bare": "裸价不含税",
 # 能力矩阵里不存在的通路 id。
 _RADAR_DIM = "low_fare"
 _RADAR_PATH = "日历"
-# 预算 pid：`core/strategy_contract.py` 里登记的名字是 `budget.fetch_s`
-# （cfg `android.fetch_budget_s`，默认 540 秒，0 = 不限）。T11 的 brief 把它
+    # 预算：`budget.enabled` 关掉 = 这一趟扫描不设截止时刻；开启时按下述固定值。
+    # 读不到参数层时按这个值算，绝不让雷达因参数层异常而停采。
 # 写作 `budget.value`——那是改名前的叫法，仓里**没有**这个 pid，直接
 # `resolve("budget.value")` 会当场 KeyError。这里读契约里的真名；契约默认值
 # 只在本文件兜底一份，参数层读不到就按它算，绝不让雷达因参数层异常而停采。
-_BUDGET_PID = "budget.fetch_s"
+_BUDGET_DEFAULT_S = 540.0
 _BUDGET_DEFAULT_S = 540.0
 # 闸门上下文：懒建一次、进程内复用（建不出来就是 None，闸门按放行处理）。
 # 加锁做双检（复核第一轮）：雷达在 webui 的多线程请求里跑，无锁懒建会让
@@ -246,21 +240,12 @@ def _on(pid: str, plat: str = "") -> bool:
 
 
 def _budget_s(plat) -> float:
-    """该渠道发现源的**单源**秒级预算；`0` = 不限（与 Android 采集同口径）。
+    """该渠道发现源的秒级预算；`0` = 不限。
 
-    `budget.enabled` 关掉 → 一律按 `0`（不限时）返回：预算这条策略不生效 =
-    这一趟扫描不设截止时刻（不是"用默认值"——默认值也会截止，那是另一回事）。
+    `budget.enabled` 关掉 → 一律按 `0`：这条策略不生效 = 这一趟扫描不设
+    截止时刻（不是"用默认值"——默认值也会截止，那是另一回事）。
     """
-    if not _on("budget.enabled", plat):
-        return 0.0
-    try:
-        from core import strategy_params as sp
-        v = float(sp.resolve(_BUDGET_PID, plat=str(plat or "")).value)
-    except Exception:
-        return float(_BUDGET_DEFAULT_S)
-    return max(0.0, v)
-
-
+    return 0.0 if not _on("budget.enabled", plat) else _BUDGET_DEFAULT_S
 def _budget_deadline(budget_s) -> float:
     """预算截止时刻；`0` = 不限（所有判定都要先看这个 0 值）。"""
     try:
@@ -490,8 +475,7 @@ def _cache_get(cache: dict, key, ttl: float = _RADAR_CACHE_TTL):
 def _ctrip_deals(q: RadarQuery, logger, proxy) -> tuple:
     """携程发现源：全国模式走特价榜，单航线走低价日历。
 
-    入口先问链路闸门（r1063 T11）：`ctrip/low_fare/日历` 被策略停用时整源
-    报 `unsupported`+「被策略停用」，不伪装成 0 行。预算（`budget.fetch_s`）
+    报 `unsupported`+「被策略停用」，不伪装成 0 行。预算（`budget.enabled`）
     在**每次外发前**判：全国榜要连打多个 30 天窗，超预算就带着已采到的行
     提前收工并报 `timeout`+「预算耗尽」。
     """
@@ -562,7 +546,6 @@ def _fliggy_deals(q: RadarQuery, logger, proxy) -> tuple:
     短窗连打。任一窗口不可用不伪造；超窗如实标注 requested/covered
     天数；软拒回退榜单须标 partial/fallback 并进入冷却。
 
-    r1063 T11：缓存/冷却之后、第一次外发之前问链路闸门（命中缓存的这一轮
     不碰上游：只问不动账、不等限速，被停用时在 reason 里注明「缓存复用」）；
     每轮 7 天窗**和回退榜单的每一窗**前都判预算，超预算就带着已采行收工并
     报 `timeout`+「预算耗尽」，不再继续打源。
@@ -717,7 +700,6 @@ def _tuniu_deals(q: RadarQuery, logger, proxy) -> tuple:
     """途牛国内走官方单航线日历（裸价，不含税）；国际无官方日历，不用
     国内出发榜冒充。国内日历失败才回退榜单，且回退原因必须随行。
 
-    r1063 T11：国际档先回「渠道不供国际日历」这个**能力事实**（本来就不
     外发，不必过闸门），国内档在缓存之后问闸门；回退榜单是**第二次外发**，
     动手前先判预算，超预算就报 `timeout`+「预算耗尽」而不是继续打。
     """
@@ -805,7 +787,6 @@ def _tongcheng_deals(q: RadarQuery, logger, proxy) -> tuple:
     code=5（非法航线/超窗）由 crawler 映射为空表，此处标 unsupported
     并写明边界，不写成 empty。同条件成功结果短 TTL 缓存。
 
-    r1063 T11：缓存之后问闸门；这个源**只有一个外发点**，所以预算只能
     在事后判——外发结束时预算已用完，就把「不知道对方有没有」如实报成
     `timeout`+「预算耗尽」，而不是拿 `error` 冒充对方拒绝。
     """
@@ -869,7 +850,6 @@ def _qunar_deals(q: RadarQuery, logger, proxy,
     """去哪儿官方 H5 低价日历：加载官方特价页，由页面 JS 生成签名，
     只读取真实 getFlightCalendar 响应。
 
-    r1063 T11（复核第一轮补）：这是雷达**第五个真外发的浏览器源**——它要
     开一次页面会话才拿得到签名，比纯 httpx 的四个源更贵，所以同样要过闸门
     与预算；停掉 `qunar/low_fare/日历` 后雷达不许再打它。
     """
@@ -931,336 +911,6 @@ def _qunar_deals(q: RadarQuery, logger, proxy,
     if rows:
         _cache_put(_QUNAR_CACHE, key, rows, st, profile_hash)
     return rows, st
-
-
-def _app_paced_reject(plat, note, path="low-fare"):
-    """App 源被 T9 的链路闸门挡下（账本记 `paced`）→ 单独成一档。
-
-    薄壳：口径与浏览器源的 `_paced_reject` 完全一致（复核第一轮要求两个
-    helper 合成一个），这里只固定 App 侧的维度/通路（`low_fare` / `low-fare`）。
-
-    `paced` 的语义是「**我方**按策略克制、没发请求」，与 `error`（对方
-    拒绝）和 `empty`（确实没有低价）是三件不同的事，处置方向也完全不同：
-    T9 落地后账本里第一条非 ok 的记录一律被读成「有 note 就是失败」，于是
-    停用 App 低价在特价面板显示「失败」，把人引去查风控（`_app_zhixing_deals`
-    更糟：显示成「无日期价」）。
-    """
-    return _paced_reject(plat, note, _RADAR_DIM, path)
-
-
-def _app_qunar_deals(q: RadarQuery, logger) -> tuple:
-    """去哪儿 App「低价机票」：每天一条最低价（App 渠道的 low_fare 源）。
-
-    与 H5 lowFlight 的差别：
-      * 走真机（MuMu + adb），不需要 Playwright，也没有页面 JS 签名；
-      * 价格是**当天最低价**。页面本身**没有写口径**（真机 dump 里
-        找不到「含税 / 优惠前 / 到手」任何字样），所以只能标
-        `tax_included=None` + 「口径未标注」——**不能**假设含税：
-        App 卡片上另有 `已减 ¥70` 这类优惠，标含税会让人误以为到手价。
-
-    采不到要区分「被拦/要登录」与「确实没有低价」：前者 error，后者 empty。
-    """
-    from crawlers.app_qunar import AppQunarCrawler
-    # 低价页日期带从**今天**起算（14 天）。雷达的日期区间可以是未来任意
-    # 起点：只传区间长度会让 11-10..11-12 实际只抓 11-02..11-04，过滤后
-    # 变空且没有原因（2026-11-02 线上实测 176s / empty / dates=[]）。
-    today = date.today()
-    strip_end = today + timedelta(days=_APP_QUNAR_STRIP_DAYS - 1)
-    if q.end < today:
-        return [], _status("empty", "请求区间已过去；App 低价日期带从今天起算")
-    if q.start > strip_end:
-        return [], _status(
-            "empty", "App 低价日期带只覆盖今天起 %d 天（到 %s），请求区间 %s..%s 超出"
-            % (_APP_QUNAR_STRIP_DAYS, strip_end.isoformat(),
-               q.start.isoformat(), q.end.isoformat()))
-    days = max(1, min(_APP_QUNAR_STRIP_DAYS,
-                     (min(q.end, strip_end) - today).days + 1))
-    crawler = AppQunarCrawler(
-        {"user_data_dir": "user_data",
-         "android": {"enabled": True}}, logger)
-    rows_d = crawler.low_fare(q.from_code, q.to_code, days=days) or []
-    out = []
-    for r in rows_d:
-        date_s = str(r.get("date") or "")
-        if not _in_range(date_s, q):
-            continue
-        try:
-            price = float(r.get("price"))
-        except (TypeError, ValueError):
-            continue
-        if price <= 0:
-            continue
-        out.append(SpecialDeal(
-            "app_qunar", q.from_code, q.to_code, date_s, price,
-            link="", to_name=q.to_name, tax_included=None,
-            price_basis="unknown",
-            price_basis_label="口径未标注"))
-    if rows_d and not out:
-        _got = sorted(str(r.get("date") or "") for r in rows_d
-                      if r.get("date"))
-        return [], _status(
-            "empty", "App 返回日期带 %s..%s 未覆盖请求区间 %s..%s"
-            % (_got[0], _got[-1], q.start.isoformat(), q.end.isoformat()))
-    # 采不到要区分「被拦/要登录」与「确实没有低价」：前者照实说，
-    # 后者才是 empty。crawler 的账本里已经写明了卡点。
-    note = ""
-    pstatus = ""
-    for pth in getattr(crawler, "paths", []) or []:
-        if pth.get("path") == "low-fare" and pth.get("status") != "ok":
-            note = str(pth.get("detail") or pth.get("status") or "")
-            pstatus = str(pth.get("status") or "")
-            break
-    if not out and pstatus == "paced":
-        # 我方按策略克制（T9 闸门跳过），不是失败、也不是没票。
-        return _app_paced_reject("app_qunar", note)
-    if not out and pstatus == "unsupported":
-        # 通路本身接不上（结果页变 WebView / 产品下线）：既不是网络错误，
-        # 也不是「当天没低价」。记 not_connected，前端按未接通展示原因。
-        return out, _status("not_connected", note)
-    if out and q.end > strip_end:
-        _tail = "App 低价日期带只到 %s，区间后半段未覆盖" % strip_end.isoformat()
-        note = (note + "；" if note else "") + _tail
-    st = _status("ok" if out else ("error" if note else "empty"),
-                 note, len(out))
-    return out, st
-
-
-def _app_ctrip_deals(q: RadarQuery, logger) -> tuple:
-    """携程 App 原生价格日历：该航线逐天一条最低价（OCR 读屏）。
-
-    2026-11-02/03 真机 calendar() 连续两次 SHA→PEK 61 天 ¥380–420
-    （app-calendar ok，OCR 3.7/3.8s）；国际档 SHA→NRT 连续两次
-    54/53 天 ¥864–1530（两月视野，未滚动；11-10 查价）。
-    页面未标含税/优惠口径，行标 `tax_included=None` + 「口径未标注」。
-    """
-    from datetime import date as _d, timedelta as _td
-    from crawlers.app_ctrip import AppCtripCrawler
-    today = _d.today()
-    max_end = today + _td(days=62)
-    if q.end < today:
-        return [], _status("empty", "请求区间已过去；App 日历从今天起算")
-    if q.start > max_end:
-        return [], _status(
-            "empty", "App 日历只覆盖今天起 62 天（到 %s），请求区间 %s..%s 超出"
-            % (max_end.isoformat(), q.start.isoformat(), q.end.isoformat()))
-    days = max(1, (min(q.end, max_end) - today).days + 1)
-    crawler = AppCtripCrawler(
-        {"user_data_dir": "user_data",
-         "android": {"enabled": True}}, logger)
-    rows_d = crawler.low_fare(q.from_code, q.to_code, days=days) or []
-    out = []
-    for r in rows_d:
-        date_s = str(r.get("date") or "")
-        if not _in_range(date_s, q):
-            continue
-        try:
-            price = float(r.get("price"))
-        except (TypeError, ValueError):
-            continue
-        if price <= 0:
-            continue
-        out.append(SpecialDeal(
-            "app_ctrip", q.from_code, q.to_code, date_s, price,
-            link="", to_name=q.to_name, tax_included=None,
-            price_basis="unknown",
-            price_basis_label="口径未标注"))
-    note, pstatus = "", ""
-    for pth in getattr(crawler, "paths", []) or []:
-        # `low-fare` 也在这里看：本源调的是 `crawler.low_fare()`，它被 T9 的
-        # 闸门跳过时账本记的是 `low-fare/paced`，不看就等于把「我方克制」
-        # 显示成「无日期价」。
-        if pth.get("path") in ("app-calendar", "android-ocr", "app-login",
-                               "low-fare") \
-                and pth.get("status") != "ok":
-            note = str(pth.get("detail") or pth.get("status") or "")
-            pstatus = str(pth.get("status") or "")
-            break
-    if not out and pstatus == "paced":
-        return _app_paced_reject("app_ctrip", note)   # 我方克制，不是失败
-    if not out and pstatus in ("unsupported",):
-        return out, _status("not_connected", note)
-    if not out and pstatus == "login":
-        return out, _status("error", note or "携程 App 需要登录")
-    if out:
-        last = max(str(getattr(r, "date", "") or "") for r in out)
-        want = min(q.end, max_end).isoformat()
-        # 国际档日历只渲染两个月，屏幕外的后半段读不到；别让读者
-        # 把「请求区间」当成已经全部覆盖。
-        if last < want:
-            _tail = ("本次可见日历到 %s；请求区间 %s..%s 未完全覆盖"
-                     % (last, q.start.isoformat(), q.end.isoformat()))
-            note = (note + "；" if note else "") + _tail
-    return out, _status("ok" if out else ("error" if note else "empty"),
-                        note, len(out))
-
-
-def _app_fliggy_deals(q: RadarQuery, logger) -> tuple:
-    """飞猪 App 价格日历：该航线逐天一条最低价（OCR 读屏）。
-
-    2026-11-06 真机：日历页每格是「日号 + 其下方最低价」（纵向差约 70px，
-    无价写「查看」），`low_fare()` 直接 OCR 整月逐日价。
-    SHA→PEK 45 天返回 **35 行**、连续 20 天无缺口、最低 ¥338（11-10）。
-    页面未标含税/优惠口径 → 行标 `tax_included=None` + 「口径未标注」。
-    """
-    from datetime import date as _d, timedelta as _td
-    from crawlers.app_fliggy import AppFliggyCrawler
-    today = _d.today()
-    max_end = today + _td(days=62)
-    if q.end < today:
-        return [], _status("empty", "请求区间已过去；App 日历从今天起算")
-    if q.start > max_end:
-        return [], _status(
-            "empty", "App 日历只覆盖今天起 62 天（到 %s），请求区间 %s..%s 超出"
-            % (max_end.isoformat(), q.start.isoformat(), q.end.isoformat()))
-    days = max(1, (min(q.end, max_end) - today).days + 1)
-    crawler = AppFliggyCrawler(
-        {"user_data_dir": "user_data",
-         "android": {"enabled": True}}, logger)
-    rows_d = crawler.low_fare(q.from_code, q.to_code, days=days) or []
-    out = []
-    for r in rows_d:
-        date_s = str(r.get("date") or "")
-        if not _in_range(date_s, q):
-            continue
-        try:
-            price = float(r.get("price"))
-        except (TypeError, ValueError):
-            continue
-        if price <= 0:
-            continue
-        out.append(SpecialDeal(
-            "app_fliggy", q.from_code, q.to_code, date_s, price,
-            link="", to_name=q.to_name, tax_included=None,
-            price_basis="unknown",
-            price_basis_label="口径未标注"))
-    note, pstatus = "", ""
-    for pth in getattr(crawler, "paths", []) or []:
-        if pth.get("path") in ("app-calendar", "android-ocr", "app-login",
-                               "app-block") \
-                and pth.get("status") != "ok":
-            note = str(pth.get("detail") or pth.get("status") or "")
-            pstatus = str(pth.get("status") or "")
-            break
-    if not out and pstatus == "blocked":
-        return out, _status("blocked", note or "飞猪 App 被安全页拦截")
-    if not out and pstatus in ("unsupported",):
-        return out, _status("not_connected", note)
-    if not out and pstatus == "login":
-        return out, _status("error", note or "飞猪 App 需要登录")
-    return out, _status("ok" if out else ("error" if note else "empty"),
-                        note, len(out))
-
-
-def _app_tongcheng_deals(q: RadarQuery, logger) -> tuple:
-    """同程 App 原生价格日历：该航线逐天一条最低价（App 渠道的 low_fare 源）。
-
-    日期弹层一次渲染 2–3 个月，每个日格 content-desc 自带 `¥`；与浏览器
-    同程 H5 日历同一契约（发现源，不是明细）。页面未标价格口径，行标
-    `tax_included=None` + 「口径未标注」，不假设含税。
-    """
-    from datetime import date as _d, timedelta as _td
-    from crawlers.app_tongcheng import AppTongchengCrawler
-    today = _d.today()
-    max_end = today + _td(days=60)
-    if q.end < today:
-        return [], _status("empty", "请求区间已过去；App 日历从今天起算")
-    if q.start > max_end:
-        return [], _status(
-            "empty", "App 日历只覆盖今天起 60 天（到 %s），请求区间 %s..%s 超出"
-            % (max_end.isoformat(), q.start.isoformat(), q.end.isoformat()))
-    days = max(1, (min(q.end, max_end) - q.start).days + 1)
-    crawler = AppTongchengCrawler(
-        {"user_data_dir": "user_data",
-         "android": {"enabled": True}}, logger)
-    rows_d = crawler.low_fare(q.from_code, q.to_code, days=days,
-                              anchor_ymd=q.start.isoformat()) or []
-    out = []
-    for r in rows_d:
-        date_s = str(r.get("date") or "")
-        if not _in_range(date_s, q):
-            continue
-        try:
-            price = float(r.get("price"))
-        except (TypeError, ValueError):
-            continue
-        if price <= 0:
-            continue
-        out.append(SpecialDeal(
-            "app_tongcheng", q.from_code, q.to_code, date_s, price,
-            link="", to_name=q.to_name, tax_included=None,
-            price_basis="unknown",
-            price_basis_label="口径未标注"))
-    note, pstatus = "", ""
-    for pth in getattr(crawler, "paths", []) or []:
-        # `low-fare` 同 `_app_ctrip_deals`：本源走的就是 `crawler.low_fare()`。
-        if pth.get("path") in ("app-calendar", "app-login", "low-fare") \
-                and pth.get("status") != "ok":
-            note = str(pth.get("detail") or pth.get("status") or "")
-            pstatus = str(pth.get("status") or "")
-            break
-    if not out and pstatus == "paced":
-        return _app_paced_reject("app_tongcheng", note)   # 我方克制，不是失败
-    if not out and pstatus == "unsupported":
-        return out, _status("not_connected", note)
-    if not out and pstatus == "login":
-        return out, _status("error", note or "同程 App 需要登录")
-    if out and q.end > max_end:
-        _tail = "App 日历只到 %s，区间后半段未覆盖" % max_end.isoformat()
-        note = (note + "；" if note else "") + _tail
-    return out, _status("ok" if out else ("error" if note else "empty"),
-                        note, len(out))
-
-
-def _app_zhixing_deals(q: RadarQuery, logger) -> tuple:
-    """智行 App「特价」：该航线逐天一条最低价（App 渠道的 low_fare 源）。
-
-    真机实测（2026-10-31）：首页「特价」页签 → 设出发/到达 + 日期区间 →
-    「搜索特价」→ 结果页逐天列出 `02.16 周二 ¥1646`。与去哪儿 App
-    「低价机票」同一个契约（发现源，不是明细）。
-
-    此前这里被记成"目的地低价榜、口径对不上"——那是把首页「省钱攻略」里
-    按目的地报价的推荐卡当成了「特价」档。**结论已更正**。
-
-    页面本身没写价格口径（dump 里没有含税/优惠前/到手字样），所以只能标
-    `tax_included=None` + 「口径未标注」，不假设含税。
-    """
-    from crawlers.app_zhixing import AppZhixingCrawler
-    days = max(1, min(_RADAR_MAX_DAYS, (q.end - q.start).days + 1))
-    crawler = AppZhixingCrawler(
-        {"user_data_dir": "user_data",
-         "android": {"enabled": True}}, logger)
-    rows_d = crawler.low_fare(q.from_code, q.to_code, days=days,
-                              anchor_ymd=q.start.isoformat()) or []
-    out = []
-    for r in rows_d:
-        date_s = str(r.get("date") or "")
-        if not _in_range(date_s, q):
-            continue
-        try:
-            price = float(r.get("price"))
-        except (TypeError, ValueError):
-            continue
-        if price <= 0:
-            continue
-        out.append(SpecialDeal(
-            "app_zhixing", q.from_code, q.to_code, date_s, price,
-            link="", to_name=q.to_name, tax_included=None,
-            price_basis="unknown",
-            price_basis_label="口径未标注"))
-    note, pstatus = "", ""
-    for pth in getattr(crawler, "paths", []) or []:
-        if pth.get("path") == "low-fare" and pth.get("status") != "ok":
-            note = str(pth.get("detail") or pth.get("status") or "")
-            pstatus = str(pth.get("status") or "")
-            break
-    # `paced` 必须单独成档：旧写法把它当成「没出数但有原因」→ `empty`，
-    # 面板于是显示「无日期价」，读起来像「智行这段时间没有低价」。
-    if not out and pstatus == "paced":
-        return _app_paced_reject("app_zhixing", note)
-    # 没出数也要带原因：页面停在别的航线/日期带是「没按请求取」，
-    # 不是抓取失败；旧写法把有 note 的情况记成 error，读者会去查风控。
-    st = _status("ok" if out else "empty", note, len(out))
-    return out, st
 
 
 def _entry(links, plat):
@@ -1344,16 +994,6 @@ def build_radar(payload: dict, logger, proxy: str = "",
                 rows, st = _tongcheng_deals(q, logger, _px)
             elif ch == "qunar":
                 rows, st = _qunar_deals(q, logger, _px, user_data_dir)
-            elif ch == "app_qunar":
-                rows, st = _app_qunar_deals(q, logger)
-            elif ch == "app_zhixing":
-                rows, st = _app_zhixing_deals(q, logger)
-            elif ch == "app_tongcheng":
-                rows, st = _app_tongcheng_deals(q, logger)
-            elif ch == "app_ctrip":
-                rows, st = _app_ctrip_deals(q, logger)
-            elif ch == "app_fliggy":
-                rows, st = _app_fliggy_deals(q, logger)
             else:
                 rows, st = [], _status(
                     "not_connected", "自定义航线低价日历尚未验证接入；可用明细探针")

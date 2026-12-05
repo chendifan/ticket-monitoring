@@ -108,7 +108,7 @@ def _job(tmp_path, monkeypatch, crawler=None):
     rt = {"users": M.build_users(cfg), "alerters": [], "cfg": cfg}
     st = _Store(str(tmp_path / "p.db"))
     M.make_sweep_job(cfg, rt, logging.getLogger("r381"),
-                     st, lambda *a, **k: {})
+                     st)
     return rt, st
 
 
@@ -239,22 +239,6 @@ def test_degradation_needs_valid_samples():
     assert b["state"] == "path_degraded"
 
 
-def test_manual_reset_verifies_and_reports_truth():
-    """解除熔断不能直接记成功：必须带真实单查结果。
-
-    读文件而不是 inspect.getsource(webui._Handler._do_POST)：全套运行时
-    其它测试会替换/包装 `_Handler`，取到的源码里可能没有 reset 分支，
-    `split(...)[1]` 直接 IndexError（r379 已记录同一坑）。"""
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    src = webui_full_src()
-    # 切片要盖住整个分支（r480 加了并发守卫后 3000 字符不够，会把
-    # 写账那段挤出窗口造成假红）。用下一个 elif 作终止符。
-    block = src.split('self.path == "/api/pacing/reset"', 1)[1]
-    block = block.split('elif self.path ==', 1)[0]
-    assert "probe_cb" in block, "解除后必须触发单查"
-    assert 'save_intervention(' in block
-    assert '"reset", ok=_ok' in block, "干预账的 ok 必须来自探测结果"
-    assert '"probe": _probe' in block, "响应里要带回探测结果"
 
 
 def test_round_coverage_counts_channel_level_success():

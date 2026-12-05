@@ -50,7 +50,6 @@ class FliggyH5Login(BaseCrawler):
         return FLIGGY_H5_LOGIN_URL
 
 
-# 飞猪 H5 兜底通路的**单一名字**（r607）：`FliggyH5Crawler` 自己把路径记成
 # `H5`，兜底再拼前缀就成了 `H5:H5` —— 同一条通路两个名字，健康卡会显示成
 # 两行，退役判定按字面也认不出来。这里所有记账都走同一个常量。
 _FLIGGY_H5_PATH = "H5"
@@ -62,7 +61,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
     # 预热入口（L3）：PC 首页让 baxia 风控下发 cookie；H5 通道走自己的槽位
     warmup_url = "https://www.fliggy.com/"
     RISK_COOKIES = ("cna", "_m_h5_tk", "cookie2")
-    # cookie2 匿名 www.fliggy.com 就下发（2026-11-02 实测）；unb 是淘宝
     # 用户号（登录后才有），用作采集态回写判据。
     AUTH_COOKIES = ("unb",)
 
@@ -70,7 +68,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                "?tripType=0&depCity={fc}&arrCity={tc}&depDate={d}"
                "&depCityName={fn}&arrCityName={tn}")
     # 国际 PC 列表（sjipiao 同源 302 到 /ie/，城市码直连即可；实测
-    # 2026-10-22 SHA→BKK 104 条全量 DOM，不再只有日历最低价）。
     INTL_URL_TPL = ("https://sijipiao.fliggy.com/ie/flight_search_result.htm"
                     "?tripType=0&depCity={fc}&arrCity={tc}&depDate={d}")
 
@@ -135,7 +132,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
     # _parse_pc_text。 观测转正（撤先观测备注）：修复生效后
     # DB 累计 11/11 全部 recheck、值域单一、与 transCity/transTerminal
     # 严格配对、「图例在场而行实为直挂」反例 0。
-    # 恒档规则依赖备案（r308 数据观测）：本键恒 recheck 是读层规则
     # （页面级图例非行级归属）非渠道真值——渠道未来下发「直挂」
     # 类中转产品时会被系统性误标 recheck（保守向误标，压中转达标
     # 命中面）：transferBaggage=direct 筛选用户看漏本可直挂的班。
@@ -221,7 +217,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
         """周历兜底开关：`crawler.fliggy_week_calendar`（默认 true）。"""
         try:
             v = (self.config or {}).get("fliggy_week_calendar")
-            # 默认关闭（r1063 T154）：兜底会真的开一次浏览器，
             # 单元测试里不该联网；生产由 config.yaml 显式打开。
             return False if v is None else bool(v)
         except Exception:
@@ -236,7 +231,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
         try:
             if not self._week_calendar_enabled():
                 return rows
-            # r1063 T153：周历是**独立通路**，同样受链路闸门管（可单独停用）
             _dim = ("round_trip" if ret_date else
                     ("intl" if is_intl_route(from_city, to_city) else "domestic"))
             if not self.path_gate("PC·周历", _dim):
@@ -245,12 +239,10 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                 return rows          # 飞猪国内列表页没有"周X ￥N"形态，实测抽不到
             have = {str(getattr(r, "depart_date", "")) for r in rows}
             missing = [d for d in dates if d not in have]
-            # r1063 T220：**主动收割**。默认只在"缺日期"时兜底（旧行为）；
             # 打开后即使没缺也用第一个配置日期作锚点取一次周历，
             # 把跨日期低价条里的 ~7 天一并入库（不覆盖真实明细）。
             _cfg = self.config or {}
             _map = _cfg.get("week_calendar_harvest_map") or {}
-            # r1063 T230：**按渠道覆盖**。飞猪周历页面无价（实测 14.8s/次全空），
             # 携程同链路 7.6s/次一次 5–6 天有价——全局开关没法只关一家。
             _harvest = bool(_map.get(self.name, _cfg.get(
                 "week_calendar_harvest", False))) if isinstance(_map, dict) \
@@ -285,7 +277,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                 _got_days.append((d, p))
                 hit += 1
             if hit:
-                # **同一次尝试只写一条**（r411 不变量：attempt×路径 ≤ 2 条）
                 try:
                     _ds = [d for d, _p in _got_days]
                     _lo = min(_ds) if _ds else ""
@@ -318,10 +309,8 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
     def _fetch_core(self, from_city: str, to_city: str, dates: List[str],
                     ret_date: str = "") -> List[FlightPrice]:
         self.path_reset()
-        # 国内往返诚实（r736）：飞猪的往返总价只在**国际**低价日历
         # （`cheapestCalendar` 的 tripType=1 + backDate）里有；国内的列表页
         # 只有单程。此前 fetch 主循环根本没收 ret_date，传了返程日照样跑
-        # 单程列表，把单程价当往返总价返回（r736 实测 ¥497 上海→北京，
         # extra 里无任何返程字段）。宁可 unsupported，也不给错口径。
         if ret_date and not is_intl_route(from_city, to_city):
             self.logger.warning(
@@ -331,7 +320,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                            detail="国内往返暂不支持（列表页只有单程），"
                                   "未发起单程查询")
             return []
-        # 国际分流（r325）：core.intl 自动判定
         if is_intl_route(from_city, to_city):
             return self._fetch_intl(from_city, to_city, dates,
                                     ret_date=ret_date)
@@ -339,7 +327,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
         # 飞猪国内搜索入参是城市码（北京=BJS），机场码 PEK 会落到
         # “入参校验失败：三字码查不到城市信息”；国际同样先归并城市码。
         fc, tc = airport_city_code(from_city.upper()), airport_city_code(to_city.upper())
-        # 链路闸门（r1063 T8）：PC 明细这条通路被策略停用/冷却时**只跳过
         # 它**——results 保持空，末尾的 `_h5_fallback` 照常接手，不 return
         # 整个查询（那样等于停一条路 = 停一家渠道）。
         # 闸门放在循环**外层**：被停用的通路整段不跑（不逐日重复问闸门、
@@ -354,7 +341,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                 _status = ("ok" if flights else
                            ("blocked" if _blocked else
                             ("login" if _login else "empty")))
-                # 成功也记地址（r409/r409b）：用 _fetch_pc 记下的列表页 URL。
                 # 浏览器上下文已关，页面取不到；这里只用它自己构造的那个值，
                 # 取不到就留空（宁缺勿错，不编造）。
                 _pg_url = str(getattr(self, "_last_list_url", "") or "")
@@ -396,7 +382,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
 
         没有 H5 会话或页面仍落登录墙时只记路径，不伪造行。
         """
-        # 链路闸门（r1063 T8）：H5 这条通路自己就是回退的最后一格——
         # 被策略停用时如实记 paced 并返回空，**不伪造行也不改记失败**。
         if not self.path_gate(_FLIGGY_H5_PATH, dim):
             return []
@@ -412,7 +397,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
             # `FliggyH5Crawler` 自己就把每条路径记成 `H5`（它也 path_reset），
             # 名字已经够区分了；再包一层前缀只会得到 `H5:H5` —— 同一条通路
             # 在账本里出现两个名字，健康卡显示成两行、退役判定按字面认不出
-            # （r607）。原样透传，记账名由 H5 采集器单源决定。
             self.paths.extend(dict(r) for r in h5.paths)
             return rows
         except Exception as e:
@@ -420,7 +404,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
             self.path_note(_FLIGGY_H5_PATH, "error", detail=str(e)[:140])
             return []
 
-    # ───── 国际支线（r325，调研 _scratch/intl/report_fliggy.md）─────
     # 一期走 A 级日历通道（r.fliggy.com 零 cookie 直连 JSONP，三航线
     # 实证）；明细级 poller.do 是 B 级（匿名 headless 必触发 baxia 滑块，
     # 登录态是否免滑未验证）挂二期。日历源无航班明细——airline/flight_no/
@@ -600,7 +583,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                        dates: List[str]) -> dict:
         """国际列表页逐日采集（一个持久上下文内顺序加载）。"""
         out = {}
-        # 链路闸门（r1063 T8）：国际 PC 列表被停用时返回空 dict，
         # 调用方（`_fetch_intl`）会把缺日交给日历兜底，不中断整条查询。
         if not self.path_gate("PC", "intl"):
             return out
@@ -624,7 +606,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                         self.logger.warning(
                             "[fliggy][intl] %s 列表空/未登录（%s→%s）",
                             date, fc, tc)
-                    # r388：登录判定只认真登录墙（passport/请登录/扫码登录…）。
                     # 旧正则 (登录|扫码|login) 打整页文本——页头「登录/注册」
                     # 与页脚「扫码下载飞猪 App」恒命中，于是**任何空结果都会
                     # 被记成 login**，触发 15 分钟登录冷却并提示用户重登，
@@ -636,7 +617,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                         _body = ""
                     _sig = classify_text(_body, str(page.url))
                     _login = bool(_sig and _sig.status == "login")
-                    # 国际 PC 也记地址（r409c）：这条才是真实账本里
                     # "fliggy PC" 的发布点；此前只有国内 _fetch_pc 记了。
                     self.path_note(
                         "PC", "ok" if rows else ("login" if _login else "empty"),
@@ -692,7 +672,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
     def _parse_intl_items(cls, items, date: str) -> list:
         """国际列表 DOM 提取值 → extra 行；无时刻/正价一律丢。
 
-        r386 实测：飞猪国际**中转卡片不给航班号**——行头是
         「马来西亚亚航长途 等2家航司」（aria-label=航班号 的 span 里只有
         航司名），后面还有「2程航班」+ 转城市 + 起降时刻 + 含税价。旧
         实现对行头死抠 `航司 代码` 正则，判不中就整条丢弃：SHA→SIN 页面
@@ -780,7 +759,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
         results: List[FlightPrice] = []
         if not dates:
             return results
-        # 链路闸门（r1063 T8）：日历这条通路被停用时只跳过它——国际往返
         # 只有这一条价源，如实返回空，不编价也不把整条查询判死。
         if not self.path_gate("日历", "intl"):
             return results
@@ -835,7 +813,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
             fc=fc, tc=tc, d=date,
             fn=urllib.parse.quote(_Q.CITY_NAME.get(fc, fc)),
             tn=urllib.parse.quote(_Q.CITY_NAME.get(tc, tc)))
-        # 记下本次真正请求的列表页地址（r409b）：上下文退出后页面已关，
         # `_last_page.url` 取不到，只能用构造它的这个值。
         self._last_list_url = url
         texts = set()
@@ -964,7 +941,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                     pend = None
                 elif cur is not None:
                     pend = cur
-                # transCity 恒空串初始键退役（r241 残留族收口：
                 # 「城2中转」覆写路径 418 行有值才写，缺席≡空串消费端等价）
                 # 航司二字码（调研 B-3，健康 dump 31/31 行 DOM 类钩子
                 # pi-flightlogo-nl-XX 值域与 code 前缀同串）：五渠道唯一
@@ -992,7 +968,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
             # 较高者记 _alt_price 留痕；第三个价格行同理收敛。
             # 行距锚（热修）：并列舱位价紧邻首价格行（≤2 行）——
             # 无锚时虚拟列表尾航班的 cur 会一直开到文本结束，把页面尾部
-            # 低价日历/推荐模块的任意 ¥N 吸进来 min() 取低（生产实锤：
             # CA8564 列表价 9900/3960 被尾部动态价 820→700 逐轮污染）
             if "price" in cur:
                 # 中转机建燃油行（第八批 dump 实证）：transferItem
@@ -1106,7 +1081,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                     cur["stopover"] = True
                 if "共享" in ln and not (share_map or {}).get(
                         cur.get("code")):
-                    # 共享词面兜底（r339b F1）：「共享」词与 share
                     # 载荷（a.J_Content data-content）同 DOM 元素渲染
                     # ——_SHARE_JS evaluate 异常被吞/按屏漏采窗时，
                     # 词面是共享事实的独立载体；shareCarrier 命中
@@ -1154,7 +1128,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
             # name 取首段；时刻取 _dtl 首末条=整体起降，衔接=首段落−二段
             # 起结构化真值，layoverSrc=transInfo 豁免 flightnorm 1440
             # 回绕判伪，同 qunar/tongcheng 协议）。
-            # 冗余校验源备案（r308 渠道调研）：行容器 DOM 有结构化
             # data-is-transfer="1" 旗标（66/158 行在场）——未来行状态
             # 机重写时作文本定证的互证源（文本定证与结构旗标不一致行
             # 告警落 dump）；当前文本定证在工作，不单独立项。
@@ -1167,7 +1140,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
             mt = re.match(r"^([\u4e00-\u9fa5]{2,8})中转\s*(?:换航站楼)?$",
                           ln)
             if mt and cur is not None and "price" not in cur:
-                # 二次定证=三段两转异形块（实跑复现：
                 # 「城1中转」已消费 _dtl 定盘，后续「中转机场」行错占
                 # arr 位、「城2中转」覆写 transCity、pend 顶成二段——
                 # 产出丢首段/中转机场当到达场/末城当经停的多字段错值行，
@@ -1178,7 +1150,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                     continue
                 cur["transCity"] = mt.group(1)
                 _dtl = cur.pop("_dtl", None) or []
-                # 备份源哨（r312 渠道调研）：transfer 气泡 transfer-p2
                 # 「停N小时M分钟」与 _dtl 四时刻推导 layover 16/16 全等
                 # （含跨天）——若未来出现「_dtl 不足 4 条（折叠半截块）
                 # 而 p2 在场」的行，p2 可作 layover 备份源（解析词面
@@ -1225,7 +1196,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                             cur["meal"] = "无餐食"
                         else:
                             cur.setdefault("meal", pend["meal"])
-                    # 首段机型随段合并（r309 调研 dump 实证 45/45 双机
                     # 型行、跨段异值 28/43=65%，首段词面 DB labels
                     # 0/11380 零出口——读者只看到二段机型会误读为全程
                     # 机型）。段位口径备案：主槽 plane 恒=二段机型（现
@@ -1241,7 +1211,6 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                     # 落防误读。
                     if pend.get("plane"):
                         if cur.get("plane") != pend["plane"]:
-                            # 整槽覆写形态（r310 推送审校 B-E1 备案）：
                             # 本键是 fliggy 唯一写点、现值恒空故零实害；
                             # 未来在此行增设第二个 labels 词前须改
                             # 「append+去重」形态，覆写会静默丢前词
@@ -1262,13 +1231,11 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
                     # 二段起飞楼（跨航站楼中转，10-05 dump 实证）同剥
                     # 「起飞」尾与机场后缀落 transDepTerminal，与
                     # tongcheng ss[1].dat 同名同位；无第二段不落键。
-                    # （r265 备案）stopover 只随二段行头（cur）天然携带；
                     # 首段带「经停」后缀的形态 dump 未证，若未来出现，
                     # 合并分支不搬首段 stopover=真值静默丢——届时随本
                     # 分支补搬。合并行 stopover=True（二段经停）进指纹族
                     # （_fp_cands/_dedup_tie 有意设计：经停与无标渠道
                     # 同组合不并比价组——多一次起降非同质产品，真值
-                    # 透传优先于跨渠道 tie 配对，r265 Soldier Major-1
                     # 裁决备案；宁分勿混，比价省额不虚标）。
                     _tt = ((transfer_map or {}).get(pend["code"])
                            or (transfer_map or {}).get(
@@ -1313,14 +1280,12 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
             # 放宽带小数：DOM 快照实证 flight-ontime-rate 值形
             # 如「96.67%」「100.0%」，整数正则 0/34 命中（结构性全空）；
             # 四舍五入取整入库保持全站「准点N%」整数形态。
-            # 供给间歇定性备案（r308 渠道调研，勿按解析缺陷立案）：
             # 渠道行级准点率单元格间歇供给——10-05/06 代无单元格、
             # 10-15 代多值健康带 {100.0%×24, 96.67%×11, 93.33%×6}
             # （多值排除恒档透传）、2027 代元素壳在场而文本全空；
             # DB prate 出勤 0/400 与之互证。本读层对带值形态可匹配、
             # 空串天然不落，行为正确，值恢复即自然复采；若连续两季
             # 仍恒空再立「渠道撤字段」备案。
-            # 观察哨（r311 渠道调研）：中转行准点率双值格（二段
             # ontime）仅 10-15 代 6/64 中转行、2027 代全空——现行
             # 单值门采首段丢二段；双值格出勤回升 >30% 再立项补二段
             # 读法（届时按 dump 实证格形态，勿按推断）
@@ -1392,11 +1357,8 @@ class FliggyCrawler(WeekCalendarMixin, BaseCrawler):
         # 幻影价守卫（qunar 0.5x 同思想）：下四分位作群体锚而非中位
         # ——中位锚在宽价差航线误杀真实早班低价（SHA→BJS 实测：中位
         # ￥930，MU5195 ￥405 与去哪儿同班同价却被弃）；下四分位只
-        # 锚尾部异源模块（CA8564 ￥700 vs 群 2850+ 生产实锤仍命中）。
-        # 中转真值豁免（实跑复现）：layoverSrc=
         # transInfo 行的时刻/衔接是渠道结构化真值非页面猜测，其价也是
         # 独立报价——低价中转恰是本批核心价值行（¥900 中转 vs 直飞群
-        # 2020 曾被 0.5x 中位锚误杀弃行），守卫只服务猜测值（与
         # flightnorm 1440 回绕判伪豁免同哲学）
         if len(clean) >= 4:
             prices = sorted(f["price"] for f in clean)
