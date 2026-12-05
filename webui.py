@@ -2578,10 +2578,11 @@ def _start_login(plat: str, slot: str = "", url: str = "",
         # 把「打不开」的原因直接回给点击者，而不是让他等一个不存在的窗口。
         _no_gui = _no_graphical_env()
         if _no_gui:
-            _msg = ("当前服务没有图形环境（未设置 DISPLAY / WAYLAND_DISPLAY），"
-                    "无法弹出有头浏览器窗口。请改用「导入会话」，或"
-                    "在宿主机本机运行后用同一份 user_data；命令行可用 "
-                    "python main.py --login 在桌面环境完成登录。")
+            _msg = ("当前服务跑在没有图形界面的环境里（如 Docker 容器），"
+                    "弹不出有头浏览器窗口。请在宿主机项目目录执行 "
+                    "bash scripts/login.sh <渠道>（如 fliggy / tuniu / --all）"
+                    "完成登录——会弹出真实 Chrome 窗口，会话写入 user_data/，"
+                    "本服务直接复用，无需拷贝。")
             _State.login_errors[key] = _msg
             return {"ok": False, "err": _msg, "kind": "no_gui"}
         evt = threading.Event()

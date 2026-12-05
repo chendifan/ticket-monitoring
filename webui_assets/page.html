@@ -2739,8 +2739,8 @@ overflow-wrap:anywhere;margin-top:2px;opacity:.95}   /* r342：未定义的 --tx
  .mdgrp{display:flex;flex-wrap:wrap;white-space:normal}
 }
 
- #foot a,{text-decoration:none}
- #foot a:hover,:hover{text-decoration:underline}
+ #foot a{text-decoration:none}
+ #foot a:hover{text-decoration:underline}
  /* 1000-1439 中带日历恒单行（P1-2）：flex-wrap 下 shrink
     不跨折行线——1280 档首行 14 格后第 15 格必折行（1106 容器
     14×74+13×5=1101 恰满），末行孤悬「★最低」绿格扎眼。改 grid
@@ -12814,6 +12814,12 @@ input[type="checkbox"],input[type="radio"]{font-size:13px!important}
  #cfgpacingRows .sadv-r,#cfgpacingRows .snote.stip{grid-template-columns:64px minmax(0,1fr)}
  #cfgpacingRows .sact:not(:has(select,button))::before{flex-basis:64px}
 }
+/* 配置页模块间距：grouplab 分区条与用户卡此前贴得太近（8/6px、12px），
+   跨模块阅读串行。竖向间距放宽一档，首个分区条收一档贴卡头。 */
+#cfgview .ucard{margin-bottom:24px}
+#cfgview .grouplab{margin:26px 2px 14px!important}
+#cfgview .ucard>.grouplab:first-of-type{margin-top:16px!important}
+#cfgview .ucard>.subsec:first-of-type .grouplab:first-child{margin-top:10px!important}
 </style></head><body><div class="wrap">
 <svg class="svgdefs" aria-hidden="true" focusable="false"><defs>
  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M2 20h20"/></symbol>
@@ -18688,6 +18694,7 @@ async function showLog(el){let p=null,ts=null;if(el&&el.dataset){p=el.dataset.p;
   :'<div class="muted">该时间窗无日志（或已滚动出日志尾部 2MB 读取范围）</div>';
  _openPvMask();}catch(e){if(_sq===_PV_SEQ)toast('请求失败','err');}finally{if(_sq===_PV_SEQ)_PV_PENDING=false;}}
 /* ===== 运行脉冲：/api/pulse（每轮每渠道行数/耗时，签派台脉搏） ===== */
+const PCN={'qunar':'去哪儿','fliggy':'飞猪','ctrip':'携程','tongcheng':'同程','tuniu':'途牛'};
 let PU=null,PU_ETAG='';
 async function pulse(){try{const r=await fetch('/api/pulse',{headers:PU_ETAG?{'If-None-Match':PU_ETAG}:{}});
   if(r.status===304)return;
@@ -21670,7 +21677,7 @@ async function loginStart(p,b,slot){
    else if(_w>=3)_why='（浏览器启动，共 '+_w+' 秒）';
    toast('🔐 '+nm+' 登录窗口已弹出'+_why
      +'——请在窗口完成登录，回这里点「我已登录完成」','ok');}
-  else if(j.kind==='no_gui')toast('⚠ 这台服务没有图形界面，弹不出登录窗口。请在桌面环境运行后登录，或把 user_data 拷过来；详情见「渠道登录」每张卡的说明。','err');
+  else if(j.kind==='no_gui')toast('⚠ 服务跑在无图形界面的环境（如 Docker），弹不出登录窗口。请在宿主机项目目录执行 bash scripts/login.sh <渠道>（如 fliggy / tuniu / --all），会话写入 user_data/ 后本服务直接复用。','err');
   else if(j.kind==='window_failed')toast('⚠ '+(j.err||'登录窗口没能打开')+'（可在「渠道健康 → 诊断卡 → 自检」确认浏览器是否可用）','err');
   else toast(heFriendly(j.err,260)||'启动失败','err');
  }catch(e){toast('请求失败','err');}
@@ -24178,6 +24185,7 @@ async function loadPacing(force){
      captcha_shot:'截图失败通常是页面/设备异常：先对这家渠道跑一次自检',
      captcha_reload:'刷新失败：挑战态可能卡住，建议重置会话后重试',
      service_closed:'这条网页通路已停服：用策略面板的 retired_path 退役它'};
+   const keys=Object.keys(d);
    if(!keys.length)return '';
    const bits=[],tips=[];
    keys.forEach(function(k){
@@ -24652,7 +24660,7 @@ function buildForm(){if(!CFG)return;let h='',gh='';
   +'<span class="gsum">'+(sum||'')+'</span><span class="chev open">▾</span></div>';
  /* 与检索 chip / 健康行同一渠道序（SRX_PLAT_ORDER 的浏览器段）：
     曾从去哪儿开头，同屏对比时用户要重新找行。 */
- const PLATS={ctrip:'携程',qunar:'去哪儿',fliggy:'飞猪',tongcheng:'同程',tuniu:'途牛'};
+ const PLATS={ctrip:'携程',fliggy:'飞猪',tongcheng:'同程',tuniu:'途牛'};   /* 去哪儿网页已于 2026-10/11 停服：不再提供勾选（历史数据仍可展示） */
  const glcell=(lab,id,onch,val,sub,type,unit,ph)=>'<div class="glcell"><div class="glab">'+lab+'</div>'
   +(type==='check'
     ?'<label style="display:block;margin-top:10px;font-size:13px;user-select:none;cursor:pointer">'
@@ -26326,6 +26334,7 @@ function syncUserHead(i){
  const u=CFG[i];if(!u)return;
  const card=document.querySelectorAll('#cfgform .ucard')[i];if(!card)return;
  const nt=u.notifier||{};
+ const _wtOn=nt.win_toast!==false;
  const _sp0=(u.specials||[])[0];
  const _spOn=!!(_sp0&&_sp0.enabled!==false&&(_sp0.from||_sp0.from_name)&&Number(_sp0.max_price)>0);   /* r339i 审计 P3：价位 0/缺=配置未完形，徽标不得报「开」 */
  const _bk=nt.bark||{};

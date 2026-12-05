@@ -34,7 +34,7 @@ users:
   #   round_trip: true        # 往返特价直收；单程自动反向配对返程
   #   round_trip_days: 7      # 返程窗（0-30）
   #   interval_rounds: 4      # 每 N 个扫描轮跑一次发现
-  platforms: [qunar, fliggy, tongcheng, tuniu, ctrip]
+  platforms: [fliggy, tongcheng, tuniu, ctrip]
   notifier:
     digest: true             # 每轮行情心跳推送（关闭后日报也不发）
     storm_repeat: 3          # 新达标风暴连推条数（1=关闭）
@@ -100,7 +100,7 @@ crawler:
   # 预热：每轮每渠道先打一次首页再查深链（深链直入是最强的机器指纹）
   warmup:
     enabled: true
-    platforms: [qunar, fliggy, tuniu]
+    platforms: [fliggy, tuniu]
   stealth: true              # 抹掉 navigator.webdriver 等自动化标记
   humanize: true             # 预热段的拟人化动作（贝塞尔轨迹 / 分段滚动 / 停留）
   humanize_rounds: 2         # 1-6；轮数越多越像人，耗时也越长
